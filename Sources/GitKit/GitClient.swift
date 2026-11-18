@@ -148,6 +148,31 @@ public actor GitClient {
         GitParse.stashes(try await string(["stash", "list", "--format=\(GitParse.stashFormat)"]))
     }
 
+    // MARK: write API (index and working tree)
+
+    /// Stages paths, including deletions.
+    public func stage(_ paths: [String]) async throws {
+        guard !paths.isEmpty else { return }
+        _ = try await run(["add", "-A", "--"] + paths)
+    }
+
+    /// Unstages paths. Before the first commit there is no HEAD to restore from, so entries are just dropped from the index.
+    public func unstage(_ paths: [String]) async throws {
+        guard !paths.isEmpty else { return }
+        if (try? await run(["rev-parse", "--verify", "--quiet", "HEAD"])) != nil {
+            _ = try await run(["restore", "--staged", "--"] + paths)
+        } else {
+            _ = try await run(["rm", "--cached", "-r", "--quiet", "--"] + paths)
+        }
+    }
+
+    /// Throws away working-tree changes. Tracked files go back to their index version; untracked files are deleted.
+    /// Irreversible: callers must confirm with the user first.
+    public func discard(tracked: [String], untracked: [String]) async throws {
+        if !tracked.isEmpty { _ = try await run(["restore", "--worktree", "--"] + tracked) }
+        if !untracked.isEmpty { _ = try await run(["clean", "-f", "-q", "--"] + untracked) }
+    }
+
     /// Absolute path of the git dir (handles worktrees and `.git` files).
     public func gitDir() async throws -> URL {
         URL(fileURLWithPath: try await string(["rev-parse", "--absolute-git-dir"]).trimmingCharacters(in: .newlines))
