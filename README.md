@@ -19,6 +19,10 @@
   <img alt="MIT License" src="https://img.shields.io/badge/license-MIT-111?style=flat-square">
 </p>
 
+<p align="center">
+  <img src="Assets/screenshot.png" alt="Fourchette showing a repository: commit graph with branch badges, sidebar with grouped branches, and commit detail" width="100%">
+</p>
+
 ---
 
 ## Features
