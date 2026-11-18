@@ -3,227 +3,252 @@ import GitKit
 import Observation
 
 enum SidebarItem: Hashable {
-    case localChanges, allCommits
-    case ref(sha: String, name: String)   // branch or tag: jump to its commit
-    case stash(Stash)
+  case localChanges, allCommits
+  case ref(sha: String, name: String)  // branch or tag: jump to its commit
+  case stash(Stash)
 }
 
 /// State of one open repository. Views read it; only it talks to GitClient.
 @MainActor @Observable
 final class Repository: Identifiable {
-    let id = UUID()
-    let client: GitClient
-    var root: URL { client.root }
-    var name: String { root.lastPathComponent }
+  let id = UUID()
+  let client: GitClient
+  var root: URL { client.root }
+  var name: String { root.lastPathComponent }
 
-    // refs
-    var branches: [Branch] = []
-    var remotes: [Remote] = []
-    var tags: [Tag] = []
-    var stashes: [Stash] = []
-    var status = WorkingTreeStatus()
-    private(set) var remoteNames: Set<String> = []
+  // refs
+  var branches: [Branch] = []
+  var remotes: [Remote] = []
+  var tags: [Tag] = []
+  var stashes: [Stash] = []
+  var status = WorkingTreeStatus()
+  private(set) var remoteNames: Set<String> = []
 
-    // history
-    private(set) var commits: [Commit] = []
-    private(set) var graph: [GraphRow] = []
-    private(set) var graphWidth = 1
-    private(set) var isLoadingHistory = false
-    /// Bumped when `commits` is replaced (not appended), so the table knows to reload instead of insert.
-    private(set) var historyGeneration = 0
-    private var indexBySHA: [String: Int] = [:]
+  // history
+  private(set) var commits: [Commit] = []
+  private(set) var graph: [GraphRow] = []
+  private(set) var graphWidth = 1
+  private(set) var isLoadingHistory = false
+  /// Bumped when `commits` is replaced (not appended), so the table knows to reload instead of insert.
+  private(set) var historyGeneration = 0
+  private var indexBySHA: [String: Int] = [:]
 
-    // search
-    var query = "" { didSet { scheduleSearch() } }
-    private(set) var searchResults: [Commit]?
+  // search
+  var query = "" { didSet { scheduleSearch() } }
+  private(set) var searchResults: [Commit]?
 
-    // selection
-    var sidebar: SidebarItem = .allCommits
-    var selectedSHA: String? { didSet { if selectedSHA != oldValue { loadDetail() } } }
-    private(set) var detail: CommitDetail?
-    private(set) var files: [FileDiff] = []
-    var selectedFile: String?
+  // selection
+  var sidebar: SidebarItem = .allCommits
+  var selectedSHA: String? { didSet { if selectedSHA != oldValue { loadDetail() } } }
+  private(set) var detail: CommitDetail?
+  private(set) var files: [FileDiff] = []
+  var selectedFile: String?
 
-    // local changes
-    var selectedChange: (path: String, staged: Bool)? { didSet { loadChangeDiff() } }
-    private(set) var changeDiff: FileDiff?
+  // local changes
+  var selectedChange: (path: String, staged: Bool)? { didSet { loadChangeDiff() } }
+  private(set) var changeDiff: FileDiff?
 
-    var error: String?
+  var error: String?
 
-    private var historyTask: Task<Void, Never>?
-    private var detailTask: Task<Void, Never>?
-    private var searchTask: Task<Void, Never>?
-    private var changeTask: Task<Void, Never>?
-    private var watcher: FileWatcher?
-    private var refsSignature = ""
+  private var historyTask: Task<Void, Never>?
+  private var detailTask: Task<Void, Never>?
+  private var searchTask: Task<Void, Never>?
+  private var changeTask: Task<Void, Never>?
+  private var watcher: FileWatcher?
+  private var refsSignature = ""
 
-    static let firstPage = 300
-    static let pageSize = 5_000
+  static let firstPage = 300
+  static let pageSize = 5_000
 
-    init(client: GitClient) {
-        self.client = client
+  init(client: GitClient) {
+    self.client = client
+  }
+
+  static func open(_ url: URL) async throws -> Repository {
+    let repo = Repository(client: try await GitClient.open(url))
+    await repo.refreshRefs()
+    await repo.refreshStatus()
+    repo.reloadHistory()
+    await repo.startWatching()
+    return repo
+  }
+
+  func close() {
+    historyTask?.cancel()
+    detailTask?.cancel()
+    searchTask?.cancel()
+    changeTask?.cancel()
+    watcher = nil
+  }
+
+  // MARK: refresh
+
+  /// Returns true when any ref moved, which means history must be reloaded.
+  @discardableResult
+  func refreshRefs() async -> Bool {
+    do {
+      let r = try await client.refs()
+      branches = r.branches
+      remotes = r.remotes
+      tags = r.tags
+      remoteNames = Set(r.remotes.map(\.name))
+      stashes = try await client.stashes()
+      let head = (try? await client.string(["rev-parse", "HEAD"])) ?? ""
+      let sig =
+        head
+        + (r.branches.map(\.sha) + r.remotes.flatMap { $0.branches.map(\.sha) } + r.tags.map(\.sha))
+        .joined()
+      defer { refsSignature = sig }
+      return sig != refsSignature
+    } catch {
+      self.error = error.localizedDescription
+      return false
     }
+  }
 
-    static func open(_ url: URL) async throws -> Repository {
-        let repo = Repository(client: try await GitClient.open(url))
-        await repo.refreshRefs()
-        await repo.refreshStatus()
-        repo.reloadHistory()
-        await repo.startWatching()
-        return repo
+  func refreshStatus() async {
+    do { status = try await client.status() } catch { self.error = error.localizedDescription }
+    if let c = selectedChange { selectedChange = c }  // reload the shown diff
+  }
+
+  private func startWatching() async {
+    let gitDir = (try? await client.gitDir()) ?? root.appendingPathComponent(".git")
+    watcher = FileWatcher(paths: [root.path, gitDir.path]) { [weak self] paths in
+      Task { @MainActor in await self?.filesChanged(paths, gitDir: gitDir.path) }
     }
+  }
 
-    func close() {
-        historyTask?.cancel(); detailTask?.cancel(); searchTask?.cancel(); changeTask?.cancel()
-        watcher = nil
+  private func filesChanged(_ paths: [String], gitDir: String) async {
+    let inGit = paths.contains {
+      $0.hasPrefix(gitDir) && !$0.hasSuffix(".lock") && !$0.contains("/objects/")
     }
+    let inTree = paths.contains { !$0.hasPrefix(gitDir) }
+    if inGit, await refreshRefs() { reloadHistory() }
+    if inGit || inTree { await refreshStatus() }
+  }
 
-    // MARK: refresh
+  // MARK: history
 
-    /// Returns true when any ref moved, which means history must be reloaded.
-    @discardableResult
-    func refreshRefs() async -> Bool {
-        do {
-            let r = try await client.refs()
-            branches = r.branches; remotes = r.remotes; tags = r.tags
-            remoteNames = Set(r.remotes.map(\.name))
-            stashes = try await client.stashes()
-            let head = (try? await client.string(["rev-parse", "HEAD"])) ?? ""
-            let sig = head + (r.branches.map(\.sha) + r.remotes.flatMap { $0.branches.map(\.sha) } + r.tags.map(\.sha)).joined()
-            defer { refsSignature = sig }
-            return sig != refsSignature
-        } catch {
-            self.error = error.localizedDescription
-            return false
+  func reloadHistory() {
+    historyTask?.cancel()
+    isLoadingHistory = true
+    historyTask = Task {
+      let started = ContinuousClock.now
+      let timing = ProcessInfo.processInfo.environment["FOURCHETTE_TIMING"] != nil
+      var layout = GraphLayout(paletteSize: 8)
+      var loaded: [Commit] = []
+      var rows: [GraphRow] = []
+      var limit = Self.firstPage
+      do {
+        while !Task.isCancelled {
+          let page = try await client.log(skip: loaded.count, limit: limit)
+          loaded += page
+          rows += layout.append(page)
+          if loaded.count == page.count {
+            // First page replaces whatever was shown; later pages append.
+            replaceHistory(loaded, rows)
+            if timing { NSLog("history: first page in \(ContinuousClock.now - started)") }
+          } else {
+            appendHistory(page, Array(rows.suffix(page.count)))
+          }
+          if page.count < limit { break }
+          limit = Self.pageSize
         }
+      } catch is CancellationError {
+      } catch GitError.cancelled {
+      } catch {
+        self.error = error.localizedDescription
+      }
+      if !Task.isCancelled {
+        isLoadingHistory = false
+        if timing { NSLog("history: \(loaded.count) commits in \(ContinuousClock.now - started)") }
+      }
     }
+  }
 
-    func refreshStatus() async {
-        do { status = try await client.status() } catch { self.error = error.localizedDescription }
-        if let c = selectedChange { selectedChange = c }  // reload the shown diff
+  private func replaceHistory(_ c: [Commit], _ g: [GraphRow]) {
+    commits = c
+    graph = g
+    indexBySHA = Dictionary(c.enumerated().map { ($1.sha, $0) }, uniquingKeysWith: { a, _ in a })
+    graphWidth = g.map(\.width).max() ?? 1
+    historyGeneration += 1
+    if selectedSHA == nil || indexBySHA[selectedSHA!] == nil { selectedSHA = c.first?.sha }
+  }
+
+  private func appendHistory(_ c: [Commit], _ g: [GraphRow]) {
+    let base = commits.count
+    for (i, x) in c.enumerated() where indexBySHA[x.sha] == nil { indexBySHA[x.sha] = base + i }
+    commits += c
+    graph += g
+    graphWidth = max(graphWidth, g.map(\.width).max() ?? 1)
+  }
+
+  func index(of sha: String) -> Int? { indexBySHA[sha] }
+
+  // MARK: search
+
+  private func scheduleSearch() {
+    searchTask?.cancel()
+    let q = query.trimmingCharacters(in: .whitespaces)
+    guard !q.isEmpty else {
+      searchResults = nil
+      return
     }
-
-    private func startWatching() async {
-        let gitDir = (try? await client.gitDir()) ?? root.appendingPathComponent(".git")
-        watcher = FileWatcher(paths: [root.path, gitDir.path]) { [weak self] paths in
-            Task { @MainActor in await self?.filesChanged(paths, gitDir: gitDir.path) }
-        }
+    searchTask = Task {
+      try? await Task.sleep(for: .milliseconds(250))  // debounce typing
+      guard !Task.isCancelled else { return }
+      do {
+        let r = try await client.search(q)
+        if !Task.isCancelled { searchResults = r }
+      } catch {
+        if !Task.isCancelled { self.error = error.localizedDescription }
+      }
     }
+  }
 
-    private func filesChanged(_ paths: [String], gitDir: String) async {
-        let inGit = paths.contains { $0.hasPrefix(gitDir) && !$0.hasSuffix(".lock") && !$0.contains("/objects/") }
-        let inTree = paths.contains { !$0.hasPrefix(gitDir) }
-        if inGit, await refreshRefs() { reloadHistory() }
-        if inGit || inTree { await refreshStatus() }
+  // MARK: detail
+
+  private func loadDetail() {
+    detailTask?.cancel()
+    guard let sha = selectedSHA else {
+      detail = nil
+      files = []
+      return
     }
-
-    // MARK: history
-
-    func reloadHistory() {
-        historyTask?.cancel()
-        isLoadingHistory = true
-        historyTask = Task {
-            let started = ContinuousClock.now
-            let timing = ProcessInfo.processInfo.environment["FOURCHETTE_TIMING"] != nil
-            var layout = GraphLayout(paletteSize: 8)
-            var loaded: [Commit] = [], rows: [GraphRow] = []
-            var limit = Self.firstPage
-            do {
-                while !Task.isCancelled {
-                    let page = try await client.log(skip: loaded.count, limit: limit)
-                    loaded += page
-                    rows += layout.append(page)
-                    if loaded.count == page.count {
-                        // First page replaces whatever was shown; later pages append.
-                        replaceHistory(loaded, rows)
-                        if timing { NSLog("history: first page in \(ContinuousClock.now - started)") }
-                    } else {
-                        appendHistory(page, Array(rows.suffix(page.count)))
-                    }
-                    if page.count < limit { break }
-                    limit = Self.pageSize
-                }
-            } catch is CancellationError {
-            } catch GitError.cancelled {
-            } catch {
-                self.error = error.localizedDescription
-            }
-            if !Task.isCancelled {
-                isLoadingHistory = false
-                if timing { NSLog("history: \(loaded.count) commits in \(ContinuousClock.now - started)") }
-            }
-        }
+    detailTask = Task {
+      do {
+        async let d = client.detail(sha)
+        async let f = client.diff(commit: sha)
+        let (detail, files) = try await (d, f)
+        guard !Task.isCancelled else { return }
+        self.detail = detail
+        self.files = files
+        self.selectedFile = files.first?.path
+      } catch is CancellationError {
+      } catch GitError.cancelled {
+      } catch {
+        if !Task.isCancelled { self.error = error.localizedDescription }
+      }
     }
+  }
 
-    private func replaceHistory(_ c: [Commit], _ g: [GraphRow]) {
-        commits = c; graph = g
-        indexBySHA = Dictionary(c.enumerated().map { ($1.sha, $0) }, uniquingKeysWith: { a, _ in a })
-        graphWidth = g.map(\.width).max() ?? 1
-        historyGeneration += 1
-        if selectedSHA == nil || indexBySHA[selectedSHA!] == nil { selectedSHA = c.first?.sha }
+  private func loadChangeDiff() {
+    changeTask?.cancel()
+    guard let c = selectedChange else {
+      changeDiff = nil
+      return
     }
-
-    private func appendHistory(_ c: [Commit], _ g: [GraphRow]) {
-        let base = commits.count
-        for (i, x) in c.enumerated() where indexBySHA[x.sha] == nil { indexBySHA[x.sha] = base + i }
-        commits += c; graph += g
-        graphWidth = max(graphWidth, g.map(\.width).max() ?? 1)
+    let untracked = status.entries.first { $0.path == c.path }?.unstaged == .untracked && !c.staged
+    changeTask = Task {
+      do {
+        let d =
+          untracked
+          ? try await client.diff(untracked: c.path)
+          : try await client.diff(staged: c.staged, paths: [c.path])
+        if !Task.isCancelled { changeDiff = d.first }
+      } catch {
+        if !Task.isCancelled { self.error = error.localizedDescription }
+      }
     }
-
-    func index(of sha: String) -> Int? { indexBySHA[sha] }
-
-    // MARK: search
-
-    private func scheduleSearch() {
-        searchTask?.cancel()
-        let q = query.trimmingCharacters(in: .whitespaces)
-        guard !q.isEmpty else { searchResults = nil; return }
-        searchTask = Task {
-            try? await Task.sleep(for: .milliseconds(250))  // debounce typing
-            guard !Task.isCancelled else { return }
-            do {
-                let r = try await client.search(q)
-                if !Task.isCancelled { searchResults = r }
-            } catch {
-                if !Task.isCancelled { self.error = error.localizedDescription }
-            }
-        }
-    }
-
-    // MARK: detail
-
-    private func loadDetail() {
-        detailTask?.cancel()
-        guard let sha = selectedSHA else { detail = nil; files = []; return }
-        detailTask = Task {
-            do {
-                async let d = client.detail(sha)
-                async let f = client.diff(commit: sha)
-                let (detail, files) = try await (d, f)
-                guard !Task.isCancelled else { return }
-                self.detail = detail
-                self.files = files
-                self.selectedFile = files.first?.path
-            } catch is CancellationError {
-            } catch GitError.cancelled {
-            } catch {
-                if !Task.isCancelled { self.error = error.localizedDescription }
-            }
-        }
-    }
-
-    private func loadChangeDiff() {
-        changeTask?.cancel()
-        guard let c = selectedChange else { changeDiff = nil; return }
-        let untracked = status.entries.first { $0.path == c.path }?.unstaged == .untracked && !c.staged
-        changeTask = Task {
-            do {
-                let d = untracked ? try await client.diff(untracked: c.path)
-                    : try await client.diff(staged: c.staged, paths: [c.path])
-                if !Task.isCancelled { changeDiff = d.first }
-            } catch {
-                if !Task.isCancelled { self.error = error.localizedDescription }
-            }
-        }
-    }
+  }
 }
