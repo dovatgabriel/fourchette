@@ -74,6 +74,8 @@ struct CommitTable: NSViewRepresentable {
         table.addTableColumn(NSTableColumn(identifier: .init("commit")))
         table.dataSource = context.coordinator
         table.delegate = context.coordinator
+        table.target = context.coordinator
+        table.action = #selector(Coordinator.rowClicked)
         table.setAccessibilityLabel("Commits")
 
         let scroll = NSScrollView()
@@ -230,6 +232,12 @@ struct CommitTable: NSViewRepresentable {
         private func refresh(row: Int) {
             guard let cell = table?.view(atColumn: 0, row: row, makeIfNecessary: false) as? NSHostingView<AnyView> else { return }
             cell.rootView = rowView(row)
+        }
+
+        /// A click on a commit always brings the detail back, even on the already-selected row. Arrows don't.
+        @objc func rowClicked() {
+            guard let table, table.clickedRow >= 0 else { return }
+            UserDefaults.standard.set(true, forKey: "detailVisible")
         }
 
         func tableViewSelectionDidChange(_ notification: Notification) {
