@@ -1,0 +1,236 @@
+import AppKit
+import GitKit
+import SwiftUI
+
+/// Filter field + commit table. While a query is active the table shows search results without the graph.
+struct HistoryView: View {
+    @Environment(\.theme) private var theme
+    @Bindable var repo: Repository
+    @FocusState private var filterFocused: Bool
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: theme.s3) {
+                HStack(spacing: theme.s2) {
+                    Image(systemName: "magnifyingglass").font(.system(size: theme.iconSize)).foregroundStyle(theme.textTertiary)
+                    TextField("Message, author or hash", text: $repo.query)
+                        .textFieldStyle(.plain)
+                        .focused($filterFocused)
+                        .onExitCommand { repo.query = ""; filterFocused = false }
+                        .accessibilityLabel("Filter commits")
+                    if repo.query.isEmpty {
+                        Text("⌘F").font(theme.small).foregroundStyle(theme.textTertiary)
+                    } else {
+                        Button { repo.query = "" } label: {
+                            Image(systemName: "xmark.circle.fill").font(.system(size: theme.iconSize)).foregroundStyle(theme.textTertiary)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Clear filter")
+                    }
+                }
+                .padding(.horizontal, theme.s2)
+                .frame(maxWidth: 360, minHeight: 28)
+                .background(theme.hover, in: RoundedRectangle(cornerRadius: theme.radius))
+                Spacer(minLength: 0)
+                Text(countLabel).font(theme.small).foregroundStyle(theme.textTertiary)
+            }
+            .padding(.horizontal, theme.s4)
+            .frame(height: 48)
+            .background {
+                Button("Find") { filterFocused = true }.keyboardShortcut("f").hidden()
+            }
+
+            CommitTable(repo: repo, theme: theme)
+        }
+    }
+
+    private var countLabel: String {
+        if let r = repo.searchResults { return r.count == 1 ? "1 match" : "\(r.count) matches" }
+        let n = repo.commits.count.formatted()
+        return repo.isLoadingHistory ? "\(n) commits…" : "\(n) commits"
+    }
+}
+
+/// NSTableView for virtualization at 50k+ rows; each cell hosts a reused SwiftUI row.
+struct CommitTable: NSViewRepresentable {
+    let repo: Repository
+    let theme: Theme
+
+    func makeCoordinator() -> Coordinator { Coordinator(repo: repo) }
+
+    func makeNSView(context: Context) -> NSScrollView {
+        let table = NSTableView()
+        table.headerView = nil
+        table.backgroundColor = .clear
+        table.selectionHighlightStyle = .none  // rows draw their own selection
+        table.intercellSpacing = .zero
+        table.rowHeight = theme.rowHeight
+        table.usesAutomaticRowHeights = false
+        table.style = .plain
+        table.allowsEmptySelection = true
+        table.addTableColumn(NSTableColumn(identifier: .init("commit")))
+        table.dataSource = context.coordinator
+        table.delegate = context.coordinator
+        table.setAccessibilityLabel("Commits")
+
+        let scroll = NSScrollView()
+        scroll.documentView = table
+        scroll.drawsBackground = false
+        scroll.hasVerticalScroller = true
+        scroll.autohidesScrollers = true
+        scroll.contentInsets = NSEdgeInsets(top: 0, left: 0, bottom: 16, right: 0)
+        context.coordinator.table = table
+        return scroll
+    }
+
+    func updateNSView(_ scroll: NSScrollView, context: Context) {
+        let c = context.coordinator
+        c.theme = theme
+        c.sync()
+    }
+
+    @MainActor
+    final class Coordinator: NSObject, NSTableViewDataSource, NSTableViewDelegate {
+        let repo: Repository
+        var theme = Theme()
+        weak var table: NSTableView?
+        private var shownGeneration = -1
+        private var shownCount = 0
+        private var shownSearch: [Commit]?
+        private var shownRowHeight: CGFloat = 0
+        private var syncingSelection = false
+
+        init(repo: Repository) {
+            self.repo = repo
+            super.init()
+            observe()
+        }
+
+        /// Re-sync whenever the repository's history, search or selection changes.
+        private func observe() {
+            withObservationTracking {
+                _ = repo.commits.count; _ = repo.historyGeneration; _ = repo.searchResults; _ = repo.selectedSHA
+                _ = repo.remoteNames
+            } onChange: { [weak self] in
+                Task { @MainActor in self?.sync(); self?.observe() }
+            }
+        }
+
+        private var items: [Commit] { repo.searchResults ?? repo.commits }
+
+        func sync() {
+            guard let table else { return }
+            if table.rowHeight != theme.rowHeight { table.rowHeight = theme.rowHeight }
+            if repo.searchResults != shownSearch || repo.historyGeneration != shownGeneration || shownRowHeight != theme.rowHeight {
+                shownSearch = repo.searchResults
+                shownGeneration = repo.historyGeneration
+                shownRowHeight = theme.rowHeight
+                shownCount = items.count
+                table.reloadData()
+            } else if items.count != shownCount {
+                // Pages appended: insert without disturbing scroll position or selection.
+                let old = shownCount
+                shownCount = items.count
+                table.insertRows(at: IndexSet(old..<shownCount), withAnimation: [])
+            }
+            syncSelection()
+        }
+
+        private func syncSelection() {
+            guard let table else { return }
+            let target = repo.selectedSHA.flatMap { sha in
+                repo.searchResults == nil ? repo.index(of: sha) : repo.searchResults?.firstIndex { $0.sha == sha }
+            }
+            guard target != (table.selectedRow >= 0 ? table.selectedRow : nil) else { return }
+            syncingSelection = true
+            if let target {
+                table.selectRowIndexes([target], byExtendingSelection: false)
+                table.scrollRowToVisible(target)
+            } else {
+                table.deselectAll(nil)
+            }
+            syncingSelection = false
+            table.enumerateAvailableRowViews { _, row in self.refresh(row: row) }
+        }
+
+        func numberOfRows(in tableView: NSTableView) -> Int { shownCount }
+
+        func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
+            let id = NSUserInterfaceItemIdentifier("row")
+            let cell = tableView.makeView(withIdentifier: id, owner: nil) as? NSHostingView<AnyView>
+                ?? { let v = NSHostingView(rootView: AnyView(EmptyView())); v.identifier = id; return v }()
+            cell.rootView = rowView(row)
+            return cell
+        }
+
+        private func rowView(_ row: Int) -> AnyView {
+            let list = items
+            guard row < list.count else { return AnyView(EmptyView()) }
+            let commit = list[row]
+            let graph = repo.searchResults == nil && row < repo.graph.count ? repo.graph[row] : nil
+            return AnyView(CommitRow(commit: commit, graph: graph, graphWidth: repo.searchResults == nil ? repo.graphWidth : 0,
+                                     decorations: commit.decorations(remotes: repo.remoteNames),
+                                     selected: commit.sha == repo.selectedSHA)
+                .environment(\.theme, theme))
+        }
+
+        private func refresh(row: Int) {
+            guard let cell = table?.view(atColumn: 0, row: row, makeIfNecessary: false) as? NSHostingView<AnyView> else { return }
+            cell.rootView = rowView(row)
+        }
+
+        func tableViewSelectionDidChange(_ notification: Notification) {
+            guard !syncingSelection, let table, table.selectedRow >= 0, table.selectedRow < items.count else { return }
+            repo.selectedSHA = items[table.selectedRow].sha
+        }
+    }
+}
+
+struct CommitRow: View {
+    @Environment(\.theme) private var theme
+    let commit: Commit
+    let graph: GraphRow?
+    let graphWidth: Int
+    let decorations: [Decoration]
+    let selected: Bool
+    @State private var hovering = false
+
+    var body: some View {
+        let split = commit.conventionalSplit
+        HStack(spacing: theme.s3) {
+            Group {
+                if let graph { GraphCell(row: graph, isMerge: commit.isMerge) } else { Color.clear }
+            }
+            // Cap lane count so a pathological history can't push the message off screen.
+            .frame(width: graphWidth == 0 ? theme.s1 : theme.laneSpacing * CGFloat(min(graphWidth, 24) + 1))
+
+            HStack(spacing: theme.s2) {
+                ForEach(decorations, id: \.self) { Badge(decoration: $0) }
+                (Text(split.prefix).foregroundColor(theme.textTertiary)
+                 + Text(split.rest).foregroundColor(commit.isMerge ? theme.textSecondary : theme.textPrimary))
+                    .lineLimit(1)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            HStack(spacing: theme.s2) {
+                Avatar(name: commit.authorName, email: commit.authorEmail)
+                Text(commit.authorName).foregroundStyle(theme.textSecondary).lineLimit(1)
+            }
+            .frame(width: 148, alignment: .leading)
+
+            Text(RelativeDate.short(commit.authorDate)).foregroundStyle(theme.textTertiary).lineLimit(1)
+                .frame(width: 88, alignment: .leading)
+            Text(commit.shortSHA).font(theme.code).foregroundStyle(theme.textTertiary)
+                .frame(width: 64, alignment: .leading)
+        }
+        .padding(.trailing, theme.s4)
+        .frame(height: theme.rowHeight)
+        .frame(maxWidth: .infinity)
+        .background(selected ? theme.selection : hovering ? theme.hover : .clear)
+        .contentShape(Rectangle())
+        .onHover { hovering = $0 }
+        .animation(theme.quick, value: selected)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(commit.subject), \(commit.authorName), \(RelativeDate.short(commit.authorDate))")
+    }
+}

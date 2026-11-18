@@ -21,7 +21,7 @@ public enum GitError: Error, Equatable, LocalizedError {
 
 /// The only place that spawns `git`. Everything else goes through it.
 public actor GitClient {
-    public let root: URL
+    public nonisolated let root: URL
     let gitPath: String
 
     public init(root: URL, gitPath: String = "/usr/bin/git") {

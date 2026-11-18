@@ -1,0 +1,83 @@
+import AppKit
+import Foundation
+import Observation
+
+/// Open tabs and recent repositories. Restores the tabs from the previous launch.
+@MainActor @Observable
+final class AppModel {
+    private(set) var tabs: [Repository] = []
+    var selectedTab: Repository.ID?
+    private(set) var recents: [URL] = []
+    var error: String?
+
+    private let recentsKey = "recentRepositories"
+    private let openKey = "openRepositories"
+
+    init() {
+        recents = (UserDefaults.standard.stringArray(forKey: recentsKey) ?? []).map { URL(fileURLWithPath: $0) }
+        let reopen = (UserDefaults.standard.stringArray(forKey: openKey) ?? []).map { URL(fileURLWithPath: $0) }
+        // `Fourchette <path>…` opens those repositories too.
+        let args = CommandLine.arguments.dropFirst().filter { !$0.hasPrefix("-") }.map { URL(fileURLWithPath: $0) }
+        Task {
+            for url in reopen { await open(url, persist: false) }
+            for url in args { await open(url) }
+        }
+    }
+
+    var current: Repository? { tabs.first { $0.id == selectedTab } }
+
+    func open(_ url: URL, persist: Bool = true) async {
+        if let existing = tabs.first(where: { $0.root.standardizedFileURL == url.standardizedFileURL }) {
+            selectedTab = existing.id
+            return
+        }
+        do {
+            let repo = try await Repository.open(url)
+            if let existing = tabs.first(where: { $0.root == repo.root }) {  // opened via a subdirectory
+                repo.close()
+                selectedTab = existing.id
+                return
+            }
+            tabs.append(repo)
+            selectedTab = repo.id
+            remember(repo.root)
+        } catch {
+            self.error = error.localizedDescription
+        }
+        if persist { saveOpenTabs() }
+    }
+
+    func close(_ id: Repository.ID) {
+        guard let i = tabs.firstIndex(where: { $0.id == id }) else { return }
+        tabs[i].close()
+        tabs.remove(at: i)
+        if selectedTab == id { selectedTab = tabs.isEmpty ? nil : tabs[min(i, tabs.count - 1)].id }
+        saveOpenTabs()
+    }
+
+    func showOpenPanel() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.allowsMultipleSelection = true
+        panel.prompt = "Open"
+        guard panel.runModal() == .OK else { return }
+        Task { for url in panel.urls { await open(url) } }
+    }
+
+    func forgetRecent(_ url: URL) {
+        recents.removeAll { $0 == url }
+        UserDefaults.standard.set(recents.map(\.path), forKey: recentsKey)
+    }
+
+    private func remember(_ url: URL) {
+        recents.removeAll { $0 == url }
+        recents.insert(url, at: 0)
+        recents = Array(recents.prefix(12))
+        UserDefaults.standard.set(recents.map(\.path), forKey: recentsKey)
+    }
+
+    private func saveOpenTabs() {
+        UserDefaults.standard.set(tabs.map(\.root.path), forKey: openKey)
+    }
+}

@@ -1,0 +1,178 @@
+import GitKit
+import SwiftUI
+
+/// Tab bar + the selected repository, or the welcome screen.
+struct MainWindow: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.theme) private var theme
+    @State private var dropTargeted = false
+
+    var body: some View {
+        VStack(spacing: 0) {
+            TopBar()
+            if let repo = model.current {
+                RepositoryView(repo: repo).id(repo.id)
+            } else {
+                WelcomeView()
+            }
+        }
+        .font(theme.body)
+        .foregroundStyle(theme.textPrimary)
+        .background(theme.bg)
+        .ignoresSafeArea()
+        .background(WindowConfigurator())
+        .dropDestination(for: URL.self) { urls, _ in
+            Task { for url in urls { await model.open(url) } }
+            return !urls.isEmpty
+        } isTargeted: { dropTargeted = $0 }
+        .overlay {
+            if dropTargeted {
+                RoundedRectangle(cornerRadius: theme.radius)
+                    .strokeBorder(theme.accent, lineWidth: 2)
+                    .padding(theme.s1)
+                    .allowsHitTesting(false)
+            }
+        }
+        .overlay(alignment: .bottom) {
+            if let error = model.error ?? model.current?.error {
+                ErrorBanner(message: error) {
+                    model.error = nil
+                    model.current?.error = nil
+                }
+            }
+        }
+    }
+}
+
+/// Window controls area, repository tabs, current branch and the three network actions.
+private struct TopBar: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        HStack(spacing: theme.s4) {
+            HStack(spacing: theme.s1) {
+                ForEach(model.tabs) { repo in
+                    TabButton(repo: repo, selected: repo.id == model.selectedTab)
+                }
+                IconButton(symbol: "plus", label: "Open Repository") { model.showOpenPanel() }
+            }
+            Spacer(minLength: 0)
+            if let repo = model.current {
+                BranchIndicator(status: repo.status)
+                HStack(spacing: theme.s1) {
+                    // Network actions arrive in phase 2.
+                    IconButton(symbol: "arrow.clockwise", label: "Fetch") {}.disabled(true)
+                    IconButton(symbol: "arrow.down.to.line", label: "Pull") {}.disabled(true)
+                    IconButton(symbol: "arrow.up.to.line", label: "Push") {}.disabled(true)
+                }
+            }
+        }
+        .padding(.leading, 80)  // traffic lights
+        .padding(.trailing, theme.s3)
+        .frame(height: 44)
+    }
+}
+
+private struct TabButton: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.theme) private var theme
+    let repo: Repository
+    let selected: Bool
+    @State private var hovering = false
+
+    var body: some View {
+        HStack(spacing: theme.s2) {
+            Text(repo.name)
+                .foregroundStyle(selected ? theme.textPrimary : theme.textTertiary)
+            if hovering || selected {
+                Button { model.close(repo.id) } label: {
+                    Image(systemName: "xmark").font(.system(size: 8, weight: .regular))
+                        .foregroundStyle(theme.textTertiary)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Close \(repo.name)")
+            }
+        }
+        .padding(.horizontal, theme.s3)
+        .frame(height: 28)
+        .background(selected ? theme.fill : hovering ? theme.hover : .clear, in: RoundedRectangle(cornerRadius: theme.radius))
+        .contentShape(Rectangle())
+        .onTapGesture { model.selectedTab = repo.id }
+        .onHover { hovering = $0 }
+        .animation(theme.quick, value: hovering)
+        .help(repo.root.path)
+    }
+}
+
+private struct BranchIndicator: View {
+    @Environment(\.theme) private var theme
+    let status: WorkingTreeStatus
+
+    var body: some View {
+        HStack(spacing: theme.s2) {
+            Image(systemName: "arrow.triangle.branch").font(.system(size: theme.iconSize))
+                .foregroundStyle(theme.textSecondary)
+            // Detached HEAD shows the short hash.
+            Text(status.branch ?? status.headSHA.map { String($0.prefix(7)) } ?? "No commits").foregroundStyle(theme.accent)
+            if status.ahead > 0 { Text("↑\(status.ahead)").font(theme.small).foregroundStyle(theme.textTertiary) }
+            if status.behind > 0 { Text("↓\(status.behind)").font(theme.small).foregroundStyle(theme.textTertiary) }
+        }
+        .padding(.horizontal, theme.s2)
+    }
+}
+
+struct IconButton: View {
+    @Environment(\.theme) private var theme
+    @Environment(\.isEnabled) private var enabled
+    let symbol: String
+    let label: String
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: theme.iconSize + 1, weight: .regular))
+                .foregroundStyle(enabled ? theme.textSecondary : theme.textTertiary.opacity(0.5))
+                .frame(width: 30, height: 28)
+                .background(hovering && enabled ? theme.hover : .clear, in: RoundedRectangle(cornerRadius: theme.radius))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .help(label)
+        .accessibilityLabel(label)
+    }
+}
+
+private struct ErrorBanner: View {
+    @Environment(\.theme) private var theme
+    let message: String
+    let dismiss: () -> Void
+
+    var body: some View {
+        HStack(alignment: .top, spacing: theme.s3) {
+            Text(message).foregroundStyle(theme.textPrimary).textSelection(.enabled)
+            Spacer(minLength: 0)
+            Button("Dismiss", action: dismiss).buttonStyle(.plain).foregroundStyle(theme.textSecondary)
+        }
+        .padding(theme.s3)
+        .background(theme.surfaceRaised, in: RoundedRectangle(cornerRadius: theme.radius))
+        .overlay(alignment: .leading) {
+            RoundedRectangle(cornerRadius: 1).fill(theme.diffRemovedText).frame(width: 2).padding(.vertical, theme.s2)
+        }
+        .padding(theme.s4)
+        .frame(maxWidth: 640)
+    }
+}
+
+/// Lets the window be dragged by its background, since the title bar is hidden.
+private struct WindowConfigurator: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSView {
+        let v = NSView()
+        DispatchQueue.main.async { v.window?.isMovableByWindowBackground = true }
+        return v
+    }
+    func updateNSView(_ nsView: NSView, context: Context) {}
+}

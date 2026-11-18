@@ -70,6 +70,10 @@ public struct FileChange: Identifiable, Hashable, Sendable {
     public let path: String
     public let oldPath: String?
     public let kind: Kind
+
+    public init(path: String, oldPath: String?, kind: Kind) {
+        self.path = path; self.oldPath = oldPath; self.kind = kind
+    }
 }
 
 /// One entry of `git status`: index and worktree states are separate so staging can show both.
@@ -88,6 +92,7 @@ public struct WorkingTreeStatus: Hashable, Sendable {
     public var ahead = 0
     public var behind = 0
     public var entries: [StatusEntry] = []
+    public init() {}
 }
 
 public struct DiffLine: Hashable, Sendable {
@@ -141,7 +146,9 @@ extension Commit {
     }
 
     /// Splits "feat(ui): add x" into ("feat(ui): ", "add x"). Prefix is empty when the subject isn't a Conventional Commit.
-    public var conventionalSplit: (prefix: String, rest: String) {
+    public var conventionalSplit: (prefix: String, rest: String) { Self.conventionalSplit(subject) }
+
+    public static func conventionalSplit(_ subject: String) -> (prefix: String, rest: String) {
         guard let r = subject.range(of: #"^[a-zA-Z]+(\([^)]*\))?!?: "#, options: .regularExpression) else { return ("", subject) }
         return (String(subject[r]), String(subject[r.upperBound...]))
     }

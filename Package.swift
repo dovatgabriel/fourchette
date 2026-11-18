@@ -10,7 +10,12 @@ let package = Package(
     targets: [
         // Everything that touches git: process execution, parsing, models, graph layout. No UI.
         .target(name: "GitKit"),
-        .executableTarget(name: "Fourchette", dependencies: ["GitKit"]),
+        .executableTarget(
+            name: "Fourchette",
+            dependencies: ["GitKit"],
+            // Cascadia Code (SIL OFL 1.1, license alongside), the default UI and code font.
+            resources: [.copy("Resources/Fonts")]
+        ),
         .testTarget(
             name: "GitKitTests",
             dependencies: ["GitKit"],
