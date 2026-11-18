@@ -33,3 +33,13 @@ Short log of choices that are not obvious from the code.
 - Default font for the **whole UI and code**: **Cascadia Code** (SIL OFL), with SF Mono as the fallback, base UI size 12 pt. macOS doesn't ship it, so the TTF gets bundled as a package resource and registered at launch with `CTFontManagerRegisterFontsForURL`. Both fonts can be changed in Settings.
 - Accent `#7AA2F7`. Lane palette: slate `#8AA4C8`, sage `#93B48A`, ochre `#C9A66B`, rose `#C48DA2` (+4 to define). Merge commits get a hollow node.
 - Graph density follows Fork: 22 pt rows (18 compact), 10 pt between lanes, 2.5 pt node radius (2 compact), 1.25 pt lines, 16 pt badges.
+
+## App shell
+- Custom tab bar in a hidden title bar (one tab per repo, like Fork). Open tabs are restored at launch; up to 12 recents.
+- History list is an `NSTableView` (virtualized, fixed row height) whose cells host a reused SwiftUI row; the graph is drawn per row in a `Canvas`. 50k commits: first page on screen in ~0.12 s, full history in ~1.6 s (release build).
+- Avatars are local initials on a muted color derived from the email. No Gravatar: it would send every author's email hash to a third party.
+- Layout under pressure: the detail pane takes at most 55% of the space; secondary columns step aside (author name < 720 pt, avatar < 560 pt, date < 440 pt); the sidebar auto-hides below 900 pt.
+- Diffs: one file at a time (the selected one), files over 400 lines start folded. Syntax tinting covers keywords, strings and comments only.
+- App icon: `Assets/AppIcon.svg` → `scripts/make-icon.sh` → `AppIcon.icns`, set at runtime too so `swift run` shows it in the Dock.
+- `scripts/bundle.sh` builds an unsigned `build/Fourchette.app` for personal use.
+- Debug aids: `FOURCHETTE_SNAPSHOT=<png>` (+ `FOURCHETTE_SNAPSHOT_SIZE=WxH`) renders the window to a PNG; `FOURCHETTE_TIMING=1` logs history load times. `scripts/make-big-repo.py` builds a 50k-commit repo.

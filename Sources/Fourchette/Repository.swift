@@ -123,6 +123,8 @@ final class Repository: Identifiable {
         historyTask?.cancel()
         isLoadingHistory = true
         historyTask = Task {
+            let started = ContinuousClock.now
+            let timing = ProcessInfo.processInfo.environment["FOURCHETTE_TIMING"] != nil
             var layout = GraphLayout(paletteSize: 8)
             var loaded: [Commit] = [], rows: [GraphRow] = []
             var limit = Self.firstPage
@@ -134,6 +136,7 @@ final class Repository: Identifiable {
                     if loaded.count == page.count {
                         // First page replaces whatever was shown; later pages append.
                         replaceHistory(loaded, rows)
+                        if timing { NSLog("history: first page in \(ContinuousClock.now - started)") }
                     } else {
                         appendHistory(page, Array(rows.suffix(page.count)))
                     }
@@ -145,7 +148,10 @@ final class Repository: Identifiable {
             } catch {
                 self.error = error.localizedDescription
             }
-            if !Task.isCancelled { isLoadingHistory = false }
+            if !Task.isCancelled {
+                isLoadingHistory = false
+                if timing { NSLog("history: \(loaded.count) commits in \(ContinuousClock.now - started)") }
+            }
         }
     }
 

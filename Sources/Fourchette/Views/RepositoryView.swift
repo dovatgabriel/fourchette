@@ -6,12 +6,21 @@ struct RepositoryView: View {
     @Bindable var repo: Repository
     @AppStorage("sidebarVisible") private var sidebarVisible = true
     @AppStorage("detailWidth") private var detailWidth: Double = 480
+    @State private var totalWidth: CGFloat = 1200
+
+    static let sidebarWidth: CGFloat = 220
+    /// Below this the sidebar steps aside so the list keeps a usable width.
+    static let sidebarAutoHide: CGFloat = 900
 
     var body: some View {
+        let showSidebar = sidebarVisible && totalWidth >= Self.sidebarAutoHide
+        let available = totalWidth - (showSidebar ? Self.sidebarWidth : 0)
+        // Detail never takes more than 55% of what's left, so the history stays readable.
+        let detail = min(detailWidth, max(280, available * 0.55))
         HStack(spacing: 0) {
-            if sidebarVisible {
+            if showSidebar {
                 SidebarView(repo: repo)
-                    .frame(width: 220)
+                    .frame(width: Self.sidebarWidth)
                     .transition(.move(edge: .leading).combined(with: .opacity))
             }
             Group {
@@ -21,17 +30,18 @@ struct RepositoryView: View {
                 default:
                     HStack(spacing: 0) {
                         HistoryView(repo: repo)
-                            .frame(minWidth: 360, maxWidth: .infinity)
+                            .frame(minWidth: 240, maxWidth: .infinity)
                             .background(theme.surface)
                         ResizeHandle(width: $detailWidth, range: 320...900)
                         CommitDetailView(repo: repo)
-                            .frame(width: detailWidth)
+                            .frame(width: detail)
                             .background(theme.surfaceRaised)
                     }
                 }
             }
             .clipShape(UnevenRoundedRectangle(topLeadingRadius: theme.radius))
         }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { totalWidth = $0 }
         .background {
             Button("Toggle Sidebar") { withAnimation(theme.appear) { sidebarVisible.toggle() } }
                 .keyboardShortcut("s", modifiers: [.command, .control])

@@ -76,8 +76,13 @@ private struct Metadata: View {
             }
             GridRow {
                 label("Date")
-                (Text(RelativeDate.short(detail.authorDate)).foregroundColor(theme.textSecondary)
-                 + Text(" · " + RelativeDate.full.string(from: detail.authorDate)).foregroundColor(theme.textTertiary))
+                // The relative form only adds information within the last week.
+                if Date.now.timeIntervalSince(detail.authorDate) < 7 * 86_400 {
+                    (Text(RelativeDate.short(detail.authorDate)).foregroundColor(theme.textSecondary)
+                     + Text(" · " + RelativeDate.full.string(from: detail.authorDate)).foregroundColor(theme.textTertiary))
+                } else {
+                    Text(RelativeDate.full.string(from: detail.authorDate)).foregroundStyle(theme.textSecondary)
+                }
             }
             GridRow {
                 label("Commit")
@@ -123,7 +128,7 @@ struct FileTree: View {
             HStack(spacing: theme.s2) {
                 Text(files.count == 1 ? "1 file" : "\(files.count) files")
                 Spacer(minLength: 0)
-                if !stats.isEmpty {
+                if added + removed > 0 {
                     Text("+\(added)").foregroundStyle(theme.diffAddedText)
                     Text("−\(removed)").foregroundStyle(theme.diffRemovedText)
                 }

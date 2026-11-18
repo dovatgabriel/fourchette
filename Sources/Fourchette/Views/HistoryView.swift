@@ -7,6 +7,7 @@ struct HistoryView: View {
     @Environment(\.theme) private var theme
     @Bindable var repo: Repository
     @FocusState private var filterFocused: Bool
+    @State private var width: CGFloat = 800
 
     var body: some View {
         VStack(spacing: 0) {
@@ -40,8 +41,9 @@ struct HistoryView: View {
                 Button("Find") { filterFocused = true }.keyboardShortcut("f").hidden()
             }
 
-            CommitTable(repo: repo, theme: theme)
+            CommitTable(repo: repo, theme: theme, columns: .init(width: width))
         }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
     }
 
     private var countLabel: String {
@@ -55,6 +57,7 @@ struct HistoryView: View {
 struct CommitTable: NSViewRepresentable {
     let repo: Repository
     let theme: Theme
+    let columns: CommitRow.Columns
 
     func makeCoordinator() -> Coordinator { Coordinator(repo: repo) }
 
@@ -80,19 +83,25 @@ struct CommitTable: NSViewRepresentable {
         scroll.autohidesScrollers = true
         scroll.contentInsets = NSEdgeInsets(top: 0, left: 0, bottom: 16, right: 0)
         context.coordinator.table = table
+        // Keyboard goes to the list, not the filter field SwiftUI would otherwise focus first.
+        DispatchQueue.main.async { table.window?.makeFirstResponder(table) }
         return scroll
     }
 
     func updateNSView(_ scroll: NSScrollView, context: Context) {
         let c = context.coordinator
+        let columnsChanged = c.columns != columns
         c.theme = theme
+        c.columns = columns
         c.sync()
+        if columnsChanged { c.refreshVisibleRows() }
     }
 
     @MainActor
     final class Coordinator: NSObject, NSTableViewDataSource, NSTableViewDelegate {
         let repo: Repository
         var theme = Theme()
+        var columns = CommitRow.Columns(width: 800)
         weak var table: NSTableView?
         private var shownGeneration = -1
         private var shownCount = 0
@@ -150,7 +159,11 @@ struct CommitTable: NSViewRepresentable {
                 table.deselectAll(nil)
             }
             syncingSelection = false
-            table.enumerateAvailableRowViews { _, row in self.refresh(row: row) }
+            refreshVisibleRows()
+        }
+
+        func refreshVisibleRows() {
+            table?.enumerateAvailableRowViews { _, row in self.refresh(row: row) }
         }
 
         func numberOfRows(in tableView: NSTableView) -> Int { shownCount }
@@ -170,7 +183,7 @@ struct CommitTable: NSViewRepresentable {
             let graph = repo.searchResults == nil && row < repo.graph.count ? repo.graph[row] : nil
             return AnyView(CommitRow(commit: commit, graph: graph, graphWidth: repo.searchResults == nil ? repo.graphWidth : 0,
                                      decorations: commit.decorations(remotes: repo.remoteNames),
-                                     selected: commit.sha == repo.selectedSHA)
+                                     selected: commit.sha == repo.selectedSHA, columns: columns)
                 .environment(\.theme, theme))
         }
 
@@ -193,7 +206,18 @@ struct CommitRow: View {
     let graphWidth: Int
     let decorations: [Decoration]
     let selected: Bool
+    let columns: Columns
     @State private var hovering = false
+
+    /// Secondary columns step aside as the list narrows: author name, then avatar, then date. The hash stays.
+    struct Columns: Equatable {
+        let author: Bool, avatar: Bool, date: Bool
+        init(width: CGFloat) {
+            author = width >= 720
+            avatar = width >= 560
+            date = width >= 440
+        }
+    }
 
     var body: some View {
         let split = commit.conventionalSplit
@@ -212,14 +236,20 @@ struct CommitRow: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
 
-            HStack(spacing: theme.s2) {
-                Avatar(name: commit.authorName, email: commit.authorEmail)
-                Text(commit.authorName).foregroundStyle(theme.textSecondary).lineLimit(1)
+            if columns.avatar {
+                HStack(spacing: theme.s2) {
+                    Avatar(name: commit.authorName, email: commit.authorEmail)
+                    if columns.author {
+                        Text(commit.authorName).foregroundStyle(theme.textSecondary).lineLimit(1)
+                    }
+                }
+                .frame(width: columns.author ? 148 : theme.avatarSize, alignment: .leading)
+                .help(commit.authorName)
             }
-            .frame(width: 148, alignment: .leading)
-
-            Text(RelativeDate.short(commit.authorDate)).foregroundStyle(theme.textTertiary).lineLimit(1)
-                .frame(width: 88, alignment: .leading)
+            if columns.date {
+                Text(RelativeDate.short(commit.authorDate)).foregroundStyle(theme.textTertiary).lineLimit(1)
+                    .frame(width: 88, alignment: .leading)
+            }
             Text(commit.shortSHA).font(theme.code).foregroundStyle(theme.textTertiary)
                 .frame(width: 64, alignment: .leading)
         }

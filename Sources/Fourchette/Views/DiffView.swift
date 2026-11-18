@@ -7,6 +7,7 @@ struct DiffView: View {
     let file: FileDiff
     @AppStorage("diffSplit") private var split = false
     @State private var expanded = false
+    @State private var viewport: CGFloat = 400
 
     static let foldThreshold = 400
 
@@ -41,7 +42,7 @@ struct DiffView: View {
                                 .padding(.leading, split ? theme.s3 : 92).padding(.vertical, theme.s1)
                             if split {
                                 ForEach(Array(SplitRow.pair(hunk.lines).enumerated()), id: \.offset) { _, row in
-                                    SplitLine(row: row, path: file.path)
+                                    SplitLine(row: row, path: file.path, sideWidth: max(320, viewport / 2))
                                 }
                             } else {
                                 ForEach(Array(hunk.lines.enumerated()), id: \.offset) { _, line in
@@ -51,8 +52,10 @@ struct DiffView: View {
                         }
                     }
                     .padding(.vertical, theme.s1)
-                    .frame(minWidth: 0, alignment: .leading)
+                    // At least as wide as the viewport so line tints span the whole row.
+                    .frame(minWidth: viewport, alignment: .leading)
                 }
+                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { viewport = $0 }
                 .background(theme.surface, in: RoundedRectangle(cornerRadius: theme.radius))
             }
         }
@@ -77,6 +80,15 @@ private struct UnifiedLine: View {
     let path: String
 
     var body: some View {
+        if line.kind == .noNewline {
+            Text("No newline at end of file").font(theme.codeSmall).foregroundStyle(theme.textTertiary)
+                .padding(.leading, 92).frame(height: theme.codeLineHeight * 0.8)
+        } else {
+            content
+        }
+    }
+
+    private var content: some View {
         HStack(spacing: 0) {
             number(line.oldLine)
             number(line.newLine)
@@ -135,6 +147,7 @@ private struct SplitLine: View {
     @Environment(\.theme) private var theme
     let row: SplitRow
     let path: String
+    let sideWidth: CGFloat
 
     var body: some View {
         HStack(spacing: 0) {
@@ -152,7 +165,7 @@ private struct SplitLine: View {
             if let line { Highlighter.text(line.text, path: path, theme: theme) }
             Spacer(minLength: 0)
         }
-        .frame(width: 520, alignment: .leading)
+        .frame(width: sideWidth, alignment: .leading)
         .clipped()
         .background(line?.kind == .added ? theme.diffAdded : line?.kind == .removed ? theme.diffRemoved : .clear)
     }
