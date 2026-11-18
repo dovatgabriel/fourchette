@@ -13,11 +13,13 @@ struct Theme {
     // WCAG AA: tertiary is the weakest text and still >= 4.5:1 on every surface, selection included.
     let textPrimary = Color.adaptive(dark: 0xECECEF, light: 0x1C1C1F)
     let textSecondary = Color.adaptive(dark: 0xA3A3AB, light: 0x55555E)
-    let textTertiary = Color.adaptive(dark: 0x8A8A93, light: 0x6A6A73)
+    let textTertiary = Color.adaptive(dark: 0x8F8F98, light: 0x6A6A73)
     let lineNumber = Color.adaptive(dark: 0x6E6E76, light: 0x8E8E96)
 
     let accent = Color.adaptive(dark: 0x7AA2F7, light: 0x3D6FD9)
-    var selection: Color { Color.adaptive(dark: 0x7AA2F7, light: 0x3D6FD9, darkAlpha: 0.14, lightAlpha: 0.12) }
+    /// Selected row: a neutral lift, so the graph lanes keep their color under it.
+    let selection = Color.adaptive(dark: 0xFFFFFF, light: 0x000000, darkAlpha: 0.08, lightAlpha: 0.07)
+    let accentTint = Color.adaptive(dark: 0x7AA2F7, light: 0x3D6FD9, darkAlpha: 0.14, lightAlpha: 0.12)
 
     let diffAdded = Color.adaptive(dark: 0x60B87E, light: 0x2EA043, darkAlpha: 0.11, lightAlpha: 0.12)
     let diffAddedText = Color.adaptive(dark: 0x7FCB9A, light: 0x1A7F37)

@@ -48,6 +48,7 @@ struct MainWindow: View {
 private struct TopBar: View {
     @Environment(AppModel.self) private var model
     @Environment(\.theme) private var theme
+    @AppStorage("detailVisible") private var detailVisible = true
 
     var body: some View {
         HStack(spacing: theme.s4) {
@@ -60,6 +61,9 @@ private struct TopBar: View {
             Spacer(minLength: 0)
             if let repo = model.current {
                 BranchIndicator(status: repo.status)
+                IconButton(symbol: "sidebar.right", label: detailVisible ? "Hide Commit Detail (⌘B)" : "Show Commit Detail (⌘B)") {
+                    detailVisible.toggle()
+                }
                 HStack(spacing: theme.s1) {
                     // Network actions arrive in phase 2.
                     IconButton(symbol: "arrow.clockwise", label: "Fetch") {}.disabled(true)

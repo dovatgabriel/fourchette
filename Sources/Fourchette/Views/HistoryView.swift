@@ -88,6 +88,10 @@ struct CommitTable: NSViewRepresentable {
         return scroll
     }
 
+    static func dismantleNSView(_ scroll: NSScrollView, coordinator: Coordinator) {
+        coordinator.stopMonitoring()
+    }
+
     func updateNSView(_ scroll: NSScrollView, context: Context) {
         let c = context.coordinator
         let columnsChanged = c.columns != columns
@@ -108,11 +112,42 @@ struct CommitTable: NSViewRepresentable {
         private var shownSearch: [Commit]?
         private var shownRowHeight: CGFloat = 0
         private var syncingSelection = false
+        private var shownSelection: String?
+        private var keyMonitor: Any?
 
         init(repo: Repository) {
             self.repo = repo
             super.init()
             observe()
+            keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+                guard let self else { return event }
+                // Local monitors run on the main thread; NSEvent just isn't marked Sendable.
+                nonisolated(unsafe) let e = event
+                return MainActor.assumeIsolated { self.handleArrow(e) } ? nil : event
+            }
+        }
+
+        func stopMonitoring() {
+            if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
+            keyMonitor = nil
+        }
+
+        /// ↑/↓ change the selected commit even when focus is in the detail pane; text fields keep their arrows.
+        private func handleArrow(_ event: NSEvent) -> Bool {
+            guard let table, let window = table.window, event.window === window,
+                  event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty,
+                  !(window.firstResponder is NSTextView), !items.isEmpty else { return false }
+            let delta: Int
+            switch event.keyCode {
+            case 125: delta = 1    // down
+            case 126: delta = -1   // up
+            default: return false
+            }
+            let current = table.selectedRow
+            let next = current < 0 ? 0 : min(max(current + delta, 0), items.count - 1)
+            guard next != current else { return true }
+            repo.selectedSHA = items[next].sha
+            return true
         }
 
         /// Re-sync whenever the repository's history, search or selection changes.
@@ -150,16 +185,21 @@ struct CommitTable: NSViewRepresentable {
             let target = repo.selectedSHA.flatMap { sha in
                 repo.searchResults == nil ? repo.index(of: sha) : repo.searchResults?.firstIndex { $0.sha == sha }
             }
-            guard target != (table.selectedRow >= 0 ? table.selectedRow : nil) else { return }
-            syncingSelection = true
-            if let target {
-                table.selectRowIndexes([target], byExtendingSelection: false)
-                table.scrollRowToVisible(target)
-            } else {
-                table.deselectAll(nil)
+            if target != (table.selectedRow >= 0 ? table.selectedRow : nil) {
+                syncingSelection = true
+                if let target {
+                    table.selectRowIndexes([target], byExtendingSelection: false)
+                    table.scrollRowToVisible(target)
+                } else {
+                    table.deselectAll(nil)
+                }
+                syncingSelection = false
             }
-            syncingSelection = false
-            refreshVisibleRows()
+            // Rows draw their own highlight, so they must be told whenever the selection moves (clicks included).
+            if shownSelection != repo.selectedSHA {
+                shownSelection = repo.selectedSHA
+                refreshVisibleRows()
+            }
         }
 
         func refreshVisibleRows() {

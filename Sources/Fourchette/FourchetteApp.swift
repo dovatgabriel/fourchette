@@ -6,6 +6,7 @@ struct FourchetteApp: App {
     @NSApplicationDelegateAdaptor private var delegate: AppDelegate
     @State private var model = AppModel()
     @AppStorage("compactDensity") private var compact = false
+    @AppStorage("detailVisible") private var detailVisible = true
 
     var body: some Scene {
         WindowGroup {
@@ -16,6 +17,9 @@ struct FourchetteApp: App {
         }
         .windowStyle(.hiddenTitleBar)
         .commands {
+            CommandGroup(after: .sidebar) {
+                Button("Toggle Commit Detail") { detailVisible.toggle() }.keyboardShortcut("b")
+            }
             CommandGroup(replacing: .newItem) {
                 Button("Open Repository…") { model.showOpenPanel() }.keyboardShortcut("o")
                 Menu("Open Recent") {
@@ -31,6 +35,14 @@ struct FourchetteApp: App {
                 Toggle("Compact Rows", isOn: $compact)
             }
         }
+
+        WindowGroup("Commit", id: CommitWindow.id, for: CommitWindow.Ref.self) { $ref in
+            if let ref {
+                CommitWindow(ref: ref).environment(\.theme, Theme(compact: compact))
+            }
+        }
+        .windowStyle(.hiddenTitleBar)
+        .defaultSize(width: 760, height: 820)
     }
 }
 

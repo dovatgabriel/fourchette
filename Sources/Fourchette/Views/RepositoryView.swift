@@ -6,6 +6,7 @@ struct RepositoryView: View {
     @Bindable var repo: Repository
     @AppStorage("sidebarVisible") private var sidebarVisible = true
     @AppStorage("detailWidth") private var detailWidth: Double = 480
+    @AppStorage("detailVisible") private var detailVisible = true
     @State private var totalWidth: CGFloat = 1200
 
     static let sidebarWidth: CGFloat = 220
@@ -32,16 +33,20 @@ struct RepositoryView: View {
                         HistoryView(repo: repo)
                             .frame(minWidth: 240, maxWidth: .infinity)
                             .background(theme.surface)
-                        ResizeHandle(width: $detailWidth, range: 320...900)
-                        CommitDetailView(repo: repo)
-                            .frame(width: detail)
-                            .background(theme.surfaceRaised)
+                        if detailVisible {
+                            ResizeHandle(width: $detailWidth, range: 320...900)
+                            CommitDetailView(repo: repo) { withAnimation(theme.appear) { detailVisible = false } }
+                                .frame(width: detail)
+                                .background(theme.surfaceRaised)
+                                .transition(.move(edge: .trailing).combined(with: .opacity))
+                        }
                     }
                 }
             }
             .clipShape(UnevenRoundedRectangle(topLeadingRadius: theme.radius))
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { totalWidth = $0 }
+        .animation(theme.appear, value: detailVisible)
         .background {
             Button("Toggle Sidebar") { withAnimation(theme.appear) { sidebarVisible.toggle() } }
                 .keyboardShortcut("s", modifiers: [.command, .control])

@@ -2,30 +2,68 @@ import AppKit
 import GitKit
 import SwiftUI
 
+/// Detail pane of the main window: header actions plus the commit content.
 struct CommitDetailView: View {
     @Environment(\.theme) private var theme
+    @Environment(\.openWindow) private var openWindow
     @Bindable var repo: Repository
+    let close: () -> Void
 
     var body: some View {
-        if let d = repo.detail, d.sha == repo.selectedSHA {
-            ScrollView {
-                VStack(alignment: .leading, spacing: theme.s6) {
-                    Message(detail: d)
-                    Metadata(repo: repo, detail: d)
-                    FileTree(files: repo.files.map(\.change), stats: Dictionary(repo.files.map { ($0.path, ($0.additions, $0.deletions)) },
-                                                                                 uniquingKeysWith: { a, _ in a }),
-                             selection: $repo.selectedFile)
-                    if let file = repo.files.first(where: { $0.path == repo.selectedFile }) {
-                        DiffView(file: file).id(d.sha + file.path)
-                    }
-                }
-                .padding(theme.s6)
-                .frame(maxWidth: .infinity, alignment: .leading)
+        VStack(spacing: 0) {
+            HStack(spacing: theme.s1) {
+                Spacer(minLength: 0)
+                IconButton(symbol: "macwindow.on.rectangle", label: "Open in New Window (⇧⌘M)") { openInWindow() }
+                    .disabled(repo.detail == nil)
+                IconButton(symbol: "xmark", label: "Close Detail (⌘B)", action: close)
             }
-            .transition(.opacity)
-            .id(d.sha)
-        } else {
-            Color.clear
+            .padding(.horizontal, theme.s2)
+            .frame(height: 36)
+
+            // Keep showing the previous commit until the next one has loaded, then cross-fade: no blank flash.
+            ZStack {
+                if let d = repo.detail {
+                    CommitDetailContent(detail: d, files: repo.files, selectedFile: $repo.selectedFile) { repo.selectedSHA = $0 }
+                        .id(d.sha)
+                        .transition(.asymmetric(insertion: .opacity.combined(with: .offset(y: 4)), removal: .opacity))
+                }
+            }
+            .animation(theme.appear, value: repo.detail?.sha)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        }
+        .background {
+            Button("Open in New Window") { openInWindow() }.keyboardShortcut("m", modifiers: [.command, .shift]).hidden()
+        }
+    }
+
+    private func openInWindow() {
+        guard let sha = repo.detail?.sha else { return }
+        openWindow(id: CommitWindow.id, value: CommitWindow.Ref(path: repo.root.path, sha: sha))
+    }
+}
+
+/// Message, metadata, file tree and the selected file's diff. Shared by the pane and the separate window.
+struct CommitDetailContent: View {
+    @Environment(\.theme) private var theme
+    let detail: CommitDetail
+    let files: [FileDiff]
+    @Binding var selectedFile: String?
+    let selectParent: (String) -> Void
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: theme.s6) {
+                Message(detail: detail)
+                Metadata(detail: detail, selectParent: selectParent)
+                FileTree(files: files.map(\.change),
+                         stats: Dictionary(files.map { ($0.path, ($0.additions, $0.deletions)) }, uniquingKeysWith: { a, _ in a }),
+                         selection: $selectedFile)
+                if let file = files.first(where: { $0.path == selectedFile }) {
+                    DiffView(file: file).id(detail.sha + file.path)
+                }
+            }
+            .padding([.horizontal, .bottom], theme.s6)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 }
@@ -52,8 +90,8 @@ private struct Message: View {
 
 private struct Metadata: View {
     @Environment(\.theme) private var theme
-    let repo: Repository
     let detail: CommitDetail
+    let selectParent: (String) -> Void
 
     var body: some View {
         Grid(alignment: .leading, horizontalSpacing: theme.s3, verticalSpacing: theme.s2) {
@@ -99,7 +137,7 @@ private struct Metadata: View {
                     label(detail.parents.count > 1 ? "Parents" : "Parent")
                     HStack(spacing: theme.s3) {
                         ForEach(detail.parents, id: \.self) { p in
-                            Button(String(p.prefix(7))) { repo.selectedSHA = p }
+                            Button(String(p.prefix(7))) { selectParent(p) }
                                 .buttonStyle(.plain).font(theme.code).foregroundStyle(theme.accent)
                         }
                     }

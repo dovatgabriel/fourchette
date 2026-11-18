@@ -93,7 +93,7 @@ struct Badge: View {
 
     private var background: Color {
         switch decoration.kind {
-        case .head: theme.selection
+        case .head: theme.accentTint
         case .remote: .clear
         case .local, .tag: theme.fill
         }
