@@ -115,9 +115,17 @@ extension NSColor {
 }
 
 /// Bundled fonts are registered once at launch so `Font.custom` finds them.
+/// SwiftPM's `Bundle.module` only looks beside the .app, where codesign refuses extra files,
+/// so the packaged app ships the resource bundle in Contents/Resources instead.
+enum AppResources {
+  static let bundle: Bundle =
+    Bundle.main.url(forResource: "Fourchette_Fourchette", withExtension: "bundle").flatMap(Bundle.init(url:))
+    ?? .module
+}
+
 enum Fonts {
   static func register() {
-    guard let urls = Bundle.module.urls(forResourcesWithExtension: "ttf", subdirectory: "Fonts")
+    guard let urls = AppResources.bundle.urls(forResourcesWithExtension: "ttf", subdirectory: "Fonts")
     else { return }
     for url in urls { CTFontManagerRegisterFontsForURL(url as CFURL, .process, nil) }
   }

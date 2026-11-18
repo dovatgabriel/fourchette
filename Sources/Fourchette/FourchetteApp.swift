@@ -50,7 +50,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   func applicationWillFinishLaunching(_ notification: Notification) {
     Fonts.register()
     // Unbundled (`swift run`) the Dock would show a generic icon.
-    if let url = Bundle.module.url(forResource: "AppIcon", withExtension: "icns") {
+    if let url = AppResources.bundle.url(forResource: "AppIcon", withExtension: "icns") {
       NSApp.applicationIconImage = NSImage(contentsOf: url)
     }
     // Launched from `swift run` there is no bundle telling macOS this is a regular app.

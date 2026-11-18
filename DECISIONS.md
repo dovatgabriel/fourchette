@@ -41,7 +41,8 @@ Short log of choices that are not obvious from the code.
 - Layout under pressure: the detail pane takes at most 55% of the space; secondary columns step aside (author name < 720 pt, avatar < 560 pt, date < 440 pt); the sidebar auto-hides below 900 pt.
 - Diffs: one file at a time (the selected one), files over 400 lines start folded. Syntax tinting covers keywords, strings and comments only.
 - App icon: `Assets/AppIcon.svg` → `scripts/make-icon.sh` → `AppIcon.icns`, set at runtime too so `swift run` shows it in the Dock.
-- `scripts/bundle.sh` builds an unsigned `build/Fourchette.app` for personal use.
+- `scripts/bundle.sh` builds `build/Fourchette.app`, ad-hoc signed. The SwiftPM resource bundle lives in `Contents/Resources` (`AppResources.bundle` looks there first) because codesign rejects extra files at the .app root.
+- `scripts/make-dmg.sh` wraps it in a compressed DMG with an Applications shortcut (`hdiutil`, no third-party tool). Not notarized: that needs a paid Apple Developer ID. Other Macs need "Open Anyway" once.
 - Debug aids: `FOURCHETTE_SNAPSHOT=<png>` (+ `FOURCHETTE_SNAPSHOT_SIZE=WxH`) renders the window to a PNG; `FOURCHETTE_TIMING=1` logs history load times. `scripts/make-big-repo.py` builds a 50k-commit repo.
 - Selected commit row: neutral white/black lift (8% / 7%) instead of an accent tint, so lane colors stay readable; the accent tint is kept for the HEAD badge. Dark tertiary text raised to `#8F8F98` to stay AA on the selected row.
 - Detail pane: cross-fades (200 ms, ease-out, 4 pt rise) and keeps the previous commit on screen until the next one has loaded, so there is no blank flash. Toggle with ⌘B, the top-bar icon or its own ×.
