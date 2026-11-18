@@ -1,0 +1,150 @@
+import Foundation
+
+public enum GitError: Error, Equatable, LocalizedError {
+    case gitNotFound(String)
+    case notARepository(URL)
+    case commandFailed(args: [String], exitCode: Int32, stderr: String)
+    case parse(String)
+    case cancelled
+
+    public var errorDescription: String? {
+        switch self {
+        case .gitNotFound(let p): "git introuvable à \(p)"
+        case .notARepository(let u): "\(u.path) n'est pas un dépôt git"
+        case .commandFailed(let args, let code, let err):
+            "git \(args.first ?? "") a échoué (\(code)) : \(err.trimmingCharacters(in: .whitespacesAndNewlines))"
+        case .parse(let what): "Sortie git illisible : \(what)"
+        case .cancelled: "Annulé"
+        }
+    }
+}
+
+/// The only place that spawns `git`. Everything else goes through it.
+public actor GitClient {
+    public let root: URL
+    let gitPath: String
+
+    public init(root: URL, gitPath: String = "/usr/bin/git") {
+        self.root = root
+        self.gitPath = gitPath
+    }
+
+    /// Opens `url` (or any subdirectory of a work tree) and returns a client rooted at the top level.
+    public static func open(_ url: URL, gitPath: String = "/usr/bin/git") async throws -> GitClient {
+        let probe = GitClient(root: url, gitPath: gitPath)
+        do {
+            let top = try await probe.string(["rev-parse", "--show-toplevel"]).trimmingCharacters(in: .newlines)
+            return GitClient(root: URL(fileURLWithPath: top), gitPath: gitPath)
+        } catch GitError.commandFailed {
+            throw GitError.notARepository(url)
+        }
+    }
+
+    // MARK: execution
+
+    /// Runs git and returns stdout. Task cancellation terminates the process.
+    public func run(_ args: [String]) async throws -> Data {
+        guard FileManager.default.isExecutableFile(atPath: gitPath) else { throw GitError.gitNotFound(gitPath) }
+        try Task.checkCancellation()
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: gitPath)
+        // -c core.quotepath=off: keep non-ASCII paths readable in diff headers.
+        process.arguments = ["-c", "core.quotepath=off", "-c", "color.ui=never"] + args
+        process.currentDirectoryURL = root
+        var env = ProcessInfo.processInfo.environment
+        env["LC_ALL"] = "C"
+        env["GIT_TERMINAL_PROMPT"] = "0"
+        env["GIT_OPTIONAL_LOCKS"] = "0"  // read commands must not fight with the user's own git for index.lock
+        env["GIT_PAGER"] = "cat"
+        process.environment = env
+        let out = Pipe(), err = Pipe()
+        process.standardOutput = out
+        process.standardError = err
+        process.standardInput = FileHandle.nullDevice
+
+        let result: (Data, Data, Int32) = try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { cont in
+                // Drain both pipes off-thread before waiting, otherwise large outputs fill the pipe buffer and deadlock.
+                DispatchQueue.global(qos: .userInitiated).async {
+                    do { try process.run() } catch { cont.resume(throwing: GitError.gitNotFound(self.gitPath)); return }
+                    nonisolated(unsafe) var stderr = Data()  // written once, read after group.wait()
+                    let group = DispatchGroup()
+                    group.enter()
+                    DispatchQueue.global().async { stderr = err.fileHandleForReading.readDataToEndOfFile(); group.leave() }
+                    let stdout = out.fileHandleForReading.readDataToEndOfFile()
+                    group.wait()
+                    process.waitUntilExit()
+                    cont.resume(returning: (stdout, stderr, process.terminationStatus))
+                }
+            }
+        } onCancel: {
+            if process.isRunning { process.terminate() }
+        }
+        if Task.isCancelled { throw GitError.cancelled }
+        guard result.2 == 0 else {
+            throw GitError.commandFailed(args: args, exitCode: result.2, stderr: String(decoding: result.1, as: UTF8.self))
+        }
+        return result.0
+    }
+
+    public func string(_ args: [String]) async throws -> String {
+        String(decoding: try await run(args), as: UTF8.self)
+    }
+
+    // MARK: read API
+
+    /// One page of history across all refs, newest first in topological order. Same args → same order, so pages line up.
+    public func log(skip: Int = 0, limit: Int, revisions: [String] = ["--branches", "--remotes", "--tags", "HEAD"]) async throws -> [Commit] {
+        do {
+            return try GitParse.log(try await string(
+                ["log", "--topo-order", "--format=\(GitParse.logFormat)", "--skip=\(skip)", "--max-count=\(limit)"] + revisions + ["--"]))
+        } catch GitError.commandFailed(_, _, let stderr) where stderr.contains("does not have any commits") || stderr.contains("unknown revision") {
+            return []  // empty repository
+        }
+    }
+
+    /// Commits matching a search, newest first. `query` matches message, author, or a hash prefix.
+    public func search(_ query: String, limit: Int = 500) async throws -> [Commit] {
+        let base = ["log", "--format=\(GitParse.logFormat)", "--max-count=\(limit)", "--branches", "--remotes", "--tags", "HEAD", "-i", "--fixed-strings"]
+        async let byMessage = string(base + ["--grep=\(query)", "--"])
+        async let byAuthor = string(base + ["--author=\(query)", "--"])
+        var seen = Set<String>()
+        var result = (try GitParse.log(await byMessage) + GitParse.log(await byAuthor)).filter { seen.insert($0.sha).inserted }
+        if query.count >= 4, query.allSatisfy(\.isHexDigit),
+           let byHash = try? GitParse.log(await string(["log", "-1", "--format=\(GitParse.logFormat)", query, "--"])),
+           let c = byHash.first, c.sha.hasPrefix(query.lowercased()), seen.insert(c.sha).inserted {
+            result.insert(c, at: 0)
+        }
+        return result.sorted { $0.authorDate > $1.authorDate }
+    }
+
+    public func detail(_ sha: String) async throws -> CommitDetail {
+        try GitParse.detail(try await string(["show", "-s", "--format=\(GitParse.detailFormat)", sha, "--"]))
+    }
+
+    /// Patch of a commit against its first parent (root commits diff against the empty tree).
+    public func diff(commit sha: String) async throws -> [FileDiff] {
+        GitParse.diff(try await string(["show", "--format=", "-M", "--diff-merges=first-parent", "--patch", "--no-ext-diff", sha, "--"]))
+    }
+
+    public func diff(staged: Bool, paths: [String] = []) async throws -> [FileDiff] {
+        GitParse.diff(try await string(["diff", "-M", "--no-ext-diff"] + (staged ? ["--cached"] : []) + ["--"] + paths))
+    }
+
+    public func status() async throws -> WorkingTreeStatus {
+        try GitParse.status(try await string(["status", "--porcelain=v2", "-z", "--branch", "--untracked-files=all"]))
+    }
+
+    public func refs() async throws -> (branches: [Branch], remotes: [Remote], tags: [Tag]) {
+        GitParse.refs(try await string(["for-each-ref", "--format=\(GitParse.refFormat)", "refs/heads", "refs/remotes", "refs/tags"]))
+    }
+
+    public func stashes() async throws -> [Stash] {
+        GitParse.stashes(try await string(["stash", "list", "--format=\(GitParse.stashFormat)"]))
+    }
+
+    /// Absolute path of the git dir (handles worktrees and `.git` files).
+    public func gitDir() async throws -> URL {
+        URL(fileURLWithPath: try await string(["rev-parse", "--absolute-git-dir"]).trimmingCharacters(in: .newlines))
+    }
+}
