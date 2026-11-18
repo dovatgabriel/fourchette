@@ -1,0 +1,32 @@
+# Decisions
+
+Short log of choices that are not obvious from the code.
+
+## Build & structure
+- **Swift Package, no Xcode project.** `swift build` / `swift test` work from the CLI. The app is an executable target run as a regular SwiftUI app; an `.app` bundle (Info.plist, icon) gets added by a small script when needed.
+- **Two modules.** `GitKit` (process, parsing, models, graph layout: no UI, fully tested) and `Fourchette` (SwiftUI app). Views never import `Foundation.Process`.
+- **Swift Testing** (`import Testing`) over XCTest: ships with the toolchain, nicer expectations.
+- **No external dependency** so far.
+
+## Git access
+- `GitClient` is an actor and the only place that spawns `git` (`/usr/bin/git`).
+- Every call sets `LC_ALL=C`, `GIT_TERMINAL_PROMPT=0` (never hang on a password prompt), `GIT_OPTIONAL_LOCKS=0` (read commands don't take `index.lock` away from the user's own git), `core.quotepath=off`, `color.ui=never`.
+- Log records use `%x1f` / `%x1e` separators (subjects can't contain them). The body is fetched separately on selection, so the list stays light.
+- History is loaded in pages with `--topo-order --skip --max-count`. Same args mean the same order, so pages line up and the graph layout continues across pages.
+- Commit diffs use `--diff-merges=first-parent`: a merge shows what it brought into the branch, as Fork does.
+- Diff text is split on raw LF bytes, so CRLF lines keep their `\r` (Swift treats `\r\n` as one Character).
+- Cancelling the Swift task terminates the git process.
+
+## Graph
+- Lanes never move sideways. A freed lane leaves a hole that the next branch reuses. Only edges touching a node are diagonal, so there are no confusing crossings.
+- The first parent always stays in the node's lane, so mainline history stays leftmost. Duplicate lanes converge when they reach the shared parent.
+- Lane colors cycle through a fixed palette of 8 (desaturated tints, defined in `Theme`).
+- Layout of 50k commits takes ~0.2 s (tested), so it runs on each page without caching.
+
+## Testing
+- `scripts/make-test-repo.sh` builds a deterministic repo (fixed dates, so fixed SHAs): 2 merges, tag, stash, rename, binary, CRLF, staged/unstaged/untracked files.
+- `scripts/update-fixtures.sh` regenerates the parser fixtures from that repo with the exact invocations `GitClient` uses.
+
+## UI
+- App text is in English.
+- UI code waits for validation of the dark mockup.
