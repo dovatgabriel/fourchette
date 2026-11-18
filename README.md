@@ -10,6 +10,10 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/dovatgabriel/fourchette/releases/latest/download/Fourchette.dmg"><b>Download for macOS</b></a>
+</p>
+
+<p align="center">
   <img alt="macOS 14+" src="https://img.shields.io/badge/macOS-14%2B-111?style=flat-square">
   <img alt="Swift 6" src="https://img.shields.io/badge/Swift-6-111?style=flat-square">
   <img alt="MIT License" src="https://img.shields.io/badge/license-MIT-111?style=flat-square">
@@ -31,28 +35,25 @@ No libgit2 and no dependencies: Fourchette drives the `git` binary through stabl
 
 ## Install
 
-### From a DMG
+**[Download Fourchette for macOS](https://github.com/dovatgabriel/fourchette/releases/latest/download/Fourchette.dmg)** (macOS 14 or later, Apple silicon and Intel)
 
-1. Build the disk image (see below), or grab one from the releases if there is one.
-2. Open `Fourchette-<version>.dmg` and drag **Fourchette** onto **Applications**.
-3. The app is ad-hoc signed, not notarized. On first launch on a Mac that didn't build it, macOS blocks it: open **System Settings → Privacy & Security** and click **Open Anyway**. Or clear the quarantine flag:
+1. Open `Fourchette.dmg`.
+2. Drag **Fourchette** onto **Applications**.
+3. Launch it from Applications or Spotlight.
 
-   ```sh
-   xattr -dr com.apple.quarantine /Applications/Fourchette.app
-   ```
+The app is signed with a Developer ID and notarized by Apple, so it opens without any warning. Fourchette uses the `git` that ships with macOS (`/usr/bin/git`); if it isn't installed yet, macOS offers to install the Command Line Tools the first time.
 
-### Build the DMG yourself
+### Build it yourself
 
 Requires macOS 14+ and Xcode 16+ (or the matching Command Line Tools with Swift 6).
 
 ```sh
-git clone <this repo> fourchette
+git clone https://github.com/dovatgabriel/fourchette.git
 cd fourchette
-scripts/make-dmg.sh              # → build/Fourchette-0.1.0.dmg
-VERSION=0.2.0 scripts/make-dmg.sh
+scripts/make-dmg.sh      # → build/Fourchette.dmg
 ```
 
-`scripts/bundle.sh` builds just `build/Fourchette.app` if you don't need the disk image.
+`scripts/bundle.sh` builds just `build/Fourchette.app`. Without a Developer ID certificate the app is ad-hoc signed: fine on the Mac that built it.
 
 ### Run from source
 

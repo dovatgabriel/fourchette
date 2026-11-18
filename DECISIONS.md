@@ -42,7 +42,9 @@ Short log of choices that are not obvious from the code.
 - Diffs: one file at a time (the selected one), files over 400 lines start folded. Syntax tinting covers keywords, strings and comments only.
 - App icon: `Assets/AppIcon.svg` → `scripts/make-icon.sh` → `AppIcon.icns`, set at runtime too so `swift run` shows it in the Dock.
 - `scripts/bundle.sh` builds `build/Fourchette.app`, ad-hoc signed. The SwiftPM resource bundle lives in `Contents/Resources` (`AppResources.bundle` looks there first) because codesign rejects extra files at the .app root.
-- `scripts/make-dmg.sh` wraps it in a compressed DMG with an Applications shortcut (`hdiutil`, no third-party tool). Not notarized: that needs a paid Apple Developer ID. Other Macs need "Open Anyway" once.
+- Bundle id `ch.gabrieldovat.fourchette` (personal project).
+- `scripts/make-dmg.sh` wraps the app in `build/Fourchette.dmg` with an Applications shortcut (`hdiutil`, no third-party tool). With a Developer ID Application certificate it signs with hardened runtime, then notarizes (`notarytool`, keychain profile `fourchette`) and staples, so the DMG opens on any Mac without warnings.
+- `scripts/release.sh <version>` tags, pushes and creates a GitHub release with that DMG. The asset keeps a stable name so the README links to `releases/latest/download/Fourchette.dmg`.
 - Debug aids: `FOURCHETTE_SNAPSHOT=<png>` (+ `FOURCHETTE_SNAPSHOT_SIZE=WxH`) renders the window to a PNG; `FOURCHETTE_TIMING=1` logs history load times. `scripts/make-big-repo.py` builds a 50k-commit repo.
 - Selected commit row: neutral white/black lift (8% / 7%) instead of an accent tint, so lane colors stay readable; the accent tint is kept for the HEAD badge. Dark tertiary text raised to `#8F8F98` to stay AA on the selected row.
 - Detail pane: cross-fades (200 ms, ease-out, 4 pt rise) and keeps the previous commit on screen until the next one has loaded, so there is no blank flash. Toggle with ⌘B, the top-bar icon or its own ×.
