@@ -117,3 +117,32 @@ public struct FileDiff: Identifiable, Hashable, Sendable {
     public var additions: Int { hunks.reduce(0) { $0 + $1.lines.filter { $0.kind == .added }.count } }
     public var deletions: Int { hunks.reduce(0) { $0 + $1.lines.filter { $0.kind == .removed }.count } }
 }
+
+/// A ref shown as a badge on a commit row.
+public struct Decoration: Hashable, Sendable {
+    public enum Kind: Sendable { case head, local, remote, tag }
+    public let kind: Kind
+    public let name: String
+}
+
+extension Commit {
+    /// Typed badges from `%D`. `remotes` disambiguates `origin/main` (remote) from `feat/x` (local).
+    public func decorations(remotes: Set<String>) -> [Decoration] {
+        refs.compactMap { ref in
+            if ref.hasPrefix("HEAD -> ") { return Decoration(kind: .head, name: String(ref.dropFirst(8))) }
+            if ref == "HEAD" { return Decoration(kind: .head, name: "HEAD") }
+            if ref.hasPrefix("tag: ") { return Decoration(kind: .tag, name: String(ref.dropFirst(5))) }
+            if ref.hasSuffix("/HEAD") { return nil }
+            if let slash = ref.firstIndex(of: "/"), remotes.contains(String(ref[..<slash])) {
+                return Decoration(kind: .remote, name: ref)
+            }
+            return Decoration(kind: .local, name: ref)
+        }
+    }
+
+    /// Splits "feat(ui): add x" into ("feat(ui): ", "add x"). Prefix is empty when the subject isn't a Conventional Commit.
+    public var conventionalSplit: (prefix: String, rest: String) {
+        guard let r = subject.range(of: #"^[a-zA-Z]+(\([^)]*\))?!?: "#, options: .regularExpression) else { return ("", subject) }
+        return (String(subject[r]), String(subject[r.upperBound...]))
+    }
+}

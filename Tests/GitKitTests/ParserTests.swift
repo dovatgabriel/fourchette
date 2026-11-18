@@ -149,3 +149,24 @@ func fixture(_ name: String) throws -> String {
         #expect(f[1].hunks[1].oldStart == 10 && f[1].hunks[1].lines.last?.newLine == 12)
     }
 }
+
+@Suite struct CommitHelpersTests {
+    private func commit(refs: [String] = [], subject: String = "") -> Commit {
+        Commit(sha: "a", parents: [], authorName: "", authorEmail: "", authorDate: .distantPast, subject: subject, refs: refs)
+    }
+
+    @Test func decorationsAreTyped() {
+        let c = commit(refs: ["HEAD -> main", "origin/main", "origin/HEAD", "feat/login", "tag: v1.0"])
+        #expect(c.decorations(remotes: ["origin"]) == [
+            Decoration(kind: .head, name: "main"), Decoration(kind: .remote, name: "origin/main"),
+            Decoration(kind: .local, name: "feat/login"), Decoration(kind: .tag, name: "v1.0"),
+        ])
+    }
+
+    @Test func conventionalSplit() {
+        #expect(commit(subject: "feat(ui): add logo").conventionalSplit == ("feat(ui): ", "add logo"))
+        #expect(commit(subject: "fix!: breaking").conventionalSplit == ("fix!: ", "breaking"))
+        #expect(commit(subject: "Merge branch 'x'").conventionalSplit == ("", "Merge branch 'x'"))
+        #expect(commit(subject: "note: see http://x").conventionalSplit.prefix == "note: ")
+    }
+}

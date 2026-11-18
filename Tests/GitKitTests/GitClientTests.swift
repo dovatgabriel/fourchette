@@ -83,3 +83,10 @@ import Testing
         #expect(throws: GitError.cancelled) { try result.get() }
     }
 }
+
+extension GitClientTests {
+    @Test func untrackedFileDiffsAsAllAdded() async throws {
+        let f = try await client.diff(untracked: "untracked.txt")
+        #expect(f.count == 1 && f[0].change.kind == .added && f[0].additions == 1)
+    }
+}

@@ -43,7 +43,7 @@ public actor GitClient {
     // MARK: execution
 
     /// Runs git and returns stdout. Task cancellation terminates the process.
-    public func run(_ args: [String]) async throws -> Data {
+    public func run(_ args: [String], allowExitCodes: Set<Int32> = [0]) async throws -> Data {
         guard FileManager.default.isExecutableFile(atPath: gitPath) else { throw GitError.gitNotFound(gitPath) }
         try Task.checkCancellation()
         let process = Process()
@@ -81,14 +81,14 @@ public actor GitClient {
             if process.isRunning { process.terminate() }
         }
         if Task.isCancelled { throw GitError.cancelled }
-        guard result.2 == 0 else {
+        guard allowExitCodes.contains(result.2) else {
             throw GitError.commandFailed(args: args, exitCode: result.2, stderr: String(decoding: result.1, as: UTF8.self))
         }
         return result.0
     }
 
-    public func string(_ args: [String]) async throws -> String {
-        String(decoding: try await run(args), as: UTF8.self)
+    public func string(_ args: [String], allowExitCodes: Set<Int32> = [0]) async throws -> String {
+        String(decoding: try await run(args, allowExitCodes: allowExitCodes), as: UTF8.self)
     }
 
     // MARK: read API
@@ -129,6 +129,11 @@ public actor GitClient {
 
     public func diff(staged: Bool, paths: [String] = []) async throws -> [FileDiff] {
         GitParse.diff(try await string(["diff", "-M", "--no-ext-diff"] + (staged ? ["--cached"] : []) + ["--"] + paths))
+    }
+
+    /// An untracked file shown as all-added. `diff --no-index` exits 1 when files differ, which here is always.
+    public func diff(untracked path: String) async throws -> [FileDiff] {
+        GitParse.diff(try await string(["diff", "--no-index", "--no-ext-diff", "--", "/dev/null", path], allowExitCodes: [0, 1]))
     }
 
     public func status() async throws -> WorkingTreeStatus {
