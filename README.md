@@ -43,25 +43,6 @@ No libgit2 and no dependencies: Fourchette drives the `git` binary through stabl
 
 The app is signed with a Developer ID and notarized by Apple, so it opens without any warning. Fourchette uses the `git` that ships with macOS (`/usr/bin/git`); if it isn't installed yet, macOS offers to install the Command Line Tools the first time.
 
-### Build it yourself
-
-Requires macOS 14+ and Xcode 16+ (or the matching Command Line Tools with Swift 6).
-
-```sh
-git clone https://github.com/dovatgabriel/fourchette.git
-cd fourchette
-scripts/make-dmg.sh      # → build/Fourchette.dmg
-```
-
-`scripts/bundle.sh` builds just `build/Fourchette.app`. Without a Developer ID certificate the app is ad-hoc signed: fine on the Mac that built it.
-
-### Run from source
-
-```sh
-swift run Fourchette                   # opens the welcome screen
-swift run Fourchette ~/code/my-repo    # opens that repository
-```
-
 ## Keyboard
 
 | Shortcut | Action |
@@ -80,6 +61,26 @@ swift run Fourchette ~/code/my-repo    # opens that repository
 swift build
 swift test
 ```
+
+### Run from source
+
+```sh
+swift run Fourchette                   # opens the welcome screen
+swift run Fourchette ~/code/my-repo    # opens that repository
+```
+
+### Build the app and DMG
+
+Requires macOS 14+ and Xcode 16+ (or the matching Command Line Tools with Swift 6).
+
+```sh
+git clone https://github.com/dovatgabriel/fourchette.git
+cd fourchette
+scripts/make-dmg.sh      # → build/Fourchette.dmg
+```
+
+`scripts/bundle.sh` builds just `build/Fourchette.app`. `scripts/release.sh <version>` publishes a notarized DMG as a GitHub release. Without a Developer ID certificate the app is ad-hoc signed: fine on the Mac that built it.
+
 
 | Path | What lives there |
 | --- | --- |
