@@ -30,5 +30,5 @@ Short log of choices that are not obvious from the code.
 ## UI
 - App text is in English.
 - Dark mockup validated on 2026-11-18 (https://claude.ai/artifact/CSqrnD7Cg4VKgMy42vGE3n), with a compact file tree in commit detail (20 pt folder rows, 22 pt file rows, no gaps).
-- Default code font: **Cascadia Code** (SIL OFL), with SF Mono as the fallback. macOS doesn't ship it, so the TTF gets bundled as a package resource and registered at launch with `CTFontManagerRegisterFontsForURL`. Both fonts can be changed in Settings.
+- Default font for the **whole UI and code**: **Cascadia Code** (SIL OFL), with SF Mono as the fallback, base UI size 12 pt. macOS doesn't ship it, so the TTF gets bundled as a package resource and registered at launch with `CTFontManagerRegisterFontsForURL`. Both fonts can be changed in Settings.
 - Accent `#7AA2F7`. Lane palette: slate `#8AA4C8`, sage `#93B48A`, ochre `#C9A66B`, rose `#C48DA2` (+4 to define). Merge commits get a hollow node.
