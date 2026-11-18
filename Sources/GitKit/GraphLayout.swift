@@ -65,14 +65,10 @@ public struct GraphLayout: Sendable {
         // The node's lane continues with the first parent; extra parents join an existing lane or open a new one.
         var bottom: [GraphRow.Edge] = []
         if let p0 = c.parents.first {
-            if let existing = lanes.indices.first(where: { $0 != lane && lanes[$0]?.sha == p0 }) {
-                // First parent already expected elsewhere: route there and free this lane.
-                lanes[lane] = nil
-                bottom.append(.init(from: lane, to: existing, color: lanes[existing]!.color))
-            } else {
-                lanes[lane] = Lane(sha: p0, color: color)
-                bottom.append(.init(from: lane, to: lane, color: color))
-            }
+            // Keep the first parent in this lane even if another lane expects it: they converge at the parent,
+            // so mainline history stays in the leftmost lane.
+            lanes[lane] = Lane(sha: p0, color: color)
+            bottom.append(.init(from: lane, to: lane, color: color))
         } else {
             lanes[lane] = nil
         }
