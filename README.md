@@ -79,7 +79,7 @@ cd fourchette
 scripts/make-dmg.sh      # → build/Fourchette.dmg
 ```
 
-`scripts/bundle.sh` builds just `build/Fourchette.app`. `scripts/release.sh <version>` publishes a notarized DMG as a GitHub release. Without a Developer ID certificate the app is ad-hoc signed: fine on the Mac that built it.
+`scripts/bundle.sh` builds just `build/Fourchette.app`. Shipping a new version: see [RELEASING.md](RELEASING.md). Without a Developer ID certificate the app is ad-hoc signed: fine on the Mac that built it.
 
 
 | Path | What lives there |

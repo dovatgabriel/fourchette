@@ -1,0 +1,185 @@
+# Releasing Fourchette
+
+How to ship a new version: a notarized `Fourchette.dmg` attached to a GitHub release, which the README's
+**Download** link (`releases/latest/download/Fourchette.dmg`) always points to.
+
+## TL;DR
+
+```sh
+git switch main && git pull
+swift test
+scripts/release.sh 0.2.0
+```
+
+Then download the DMG from the README link and open it once to check.
+
+## One-time setup (already done on Gabriel's Mac)
+
+| What | Check | How to set it up |
+| --- | --- | --- |
+| Developer ID Application certificate (team `3QRRJY4K9G`) | `security find-identity -v -p codesigning` lists `Developer ID Application: Gabriel Dovat (3QRRJY4K9G)` | developer.apple.com → Certificates → **+** → Developer ID Application, with a CSR. See *Renewing the certificate*. |
+| Notarization credentials, keychain profile `fourchette` | `xcrun notarytool history --keychain-profile fourchette` | `xcrun notarytool store-credentials fourchette --apple-id <apple-id-email> --team-id 3QRRJY4K9G --password <app-specific-password>`. The app-specific password comes from account.apple.com → Sign-In and Security. |
+| GitHub CLI logged in as `dovatgabriel` | `gh auth status` | `gh auth login` |
+| `origin` remote | `git remote -v` shows `git@github.com:dovatgabriel/fourchette.git` | `git remote add origin git@github.com:dovatgabriel/fourchette.git` |
+| Xcode 16+ / Swift 6 toolchain | `swift --version` | App Store or developer.apple.com/download |
+
+## Releasing a version, step by step
+
+### 1. Pick the version number
+
+[Semantic versioning](https://semver.org): `MAJOR.MINOR.PATCH`.
+
+- **Patch** (`0.1.0 → 0.1.1`): bug fixes only.
+- **Minor** (`0.1.1 → 0.2.0`): new features. Most releases.
+- **Major** (`0.x → 1.0.0`): when it's ready for everyone, or a breaking change.
+
+The version isn't stored in the code. The release script passes it to the build, which writes it into
+`Info.plist` (`CFBundleShortVersionString`) and the DMG volume name, then tags the commit `v<version>`.
+
+### 2. Get `main` ready
+
+```sh
+git switch main
+git pull
+git status            # must be clean: the script refuses otherwise
+swift test            # all green
+```
+
+Optionally try the exact build you're about to ship:
+
+```sh
+scripts/bundle.sh && open build/Fourchette.app
+```
+
+### 3. Run the release
+
+```sh
+scripts/release.sh 0.2.0
+```
+
+What it does, in order (`scripts/release.sh` → `make-dmg.sh` → `bundle.sh`):
+
+1. Checks the working tree is clean.
+2. Builds a release **universal binary** (Apple silicon + Intel).
+3. Assembles `build/Fourchette.app` (Info.plist with the version, icon, Cascadia Code).
+4. Signs the app with the Developer ID certificate and the **hardened runtime**.
+5. Wraps it in `build/Fourchette.dmg` (app + Applications shortcut) and signs the DMG.
+6. Sends the DMG to Apple's **notary service** and waits. Usually 2–10 minutes, sometimes longer.
+7. **Staples** the notarization ticket to the DMG, so it opens even offline.
+8. Verifies the staple; stops here if the DMG wouldn't pass Gatekeeper.
+9. Creates the annotated tag `v0.2.0` and pushes `main` and the tag to GitHub.
+10. Creates the GitHub release `Fourchette 0.2.0` with `Fourchette.dmg` attached and notes generated from the commits.
+
+From that moment the README's **Download** link serves the new DMG.
+
+### 4. Check it like a user would
+
+1. Open the README on GitHub and click **Download for macOS**.
+2. Open the DMG, drag Fourchette onto Applications, launch it. No Gatekeeper warning should appear.
+3. Optional checks in a terminal:
+
+   ```sh
+   spctl --assess --type open --context context:primary-signature -v ~/Downloads/Fourchette.dmg
+   # → accepted, source=Notarized Developer ID
+   spctl --assess -v /Applications/Fourchette.app
+   # → accepted, source=Notarized Developer ID
+   ```
+
+4. Edit the release notes on GitHub if the generated list needs a human summary:
+   `gh release edit v0.2.0 --notes-file notes.md`, or the web UI.
+
+## When something goes wrong
+
+### Notarization is `Invalid`
+
+The script stops before tagging, so nothing has been published. Get Apple's report:
+
+```sh
+xcrun notarytool history --keychain-profile fourchette        # find the submission id
+xcrun notarytool log <submission-id> --keychain-profile fourchette
+```
+
+Common causes: a binary without the hardened runtime or without a secure timestamp (both set by
+`bundle.sh`), or an unsigned nested binary. Fix it, commit, run `scripts/release.sh` again with the same version.
+
+### Notarization takes forever
+
+The submission keeps going on Apple's side even if you stop the script. Check it later with
+`xcrun notarytool info <submission-id> --keychain-profile fourchette`. Once it's `Accepted`, either rerun the
+release, or staple and publish by hand:
+
+```sh
+xcrun stapler staple build/Fourchette.dmg
+xcrun stapler validate build/Fourchette.dmg
+git tag -a v0.2.0 -m "Fourchette 0.2.0" && git push origin HEAD v0.2.0
+gh release create v0.2.0 build/Fourchette.dmg --title "Fourchette 0.2.0" --generate-notes
+```
+
+### "working tree not clean"
+
+Commit or stash your changes. `build/` is ignored, so build output never blocks a release.
+
+### The tag was pushed but `gh release create` failed
+
+Don't rerun the whole script: the tag already exists. Just create the release:
+
+```sh
+gh release create v0.2.0 build/Fourchette.dmg --title "Fourchette 0.2.0" --generate-notes
+```
+
+### Replace the DMG of an existing release
+
+For example after rebuilding a broken DMG for the same version:
+
+```sh
+gh release upload v0.2.0 build/Fourchette.dmg --clobber
+```
+
+The asset must keep the name `Fourchette.dmg`, or the README link breaks.
+
+### Withdraw a release
+
+```sh
+gh release delete v0.2.0 --yes
+git push origin --delete v0.2.0
+git tag -d v0.2.0
+```
+
+The README link then falls back to the previous release.
+
+### `errSecInternalComponent` or a keychain prompt during signing
+
+The login keychain is locked, or codesign isn't allowed to use the key. Unlock it
+(`security unlock-keychain ~/Library/Keychains/login.keychain-db`) and click **Always Allow** if prompted.
+
+## Renewing the certificate
+
+The Developer ID Application certificate expires on **2027-12-18**. Apps signed and notarized before that keep
+working after it expires. You only need a new certificate to ship new versions.
+
+1. Create a CSR:
+   `openssl req -new -newkey rsa:2048 -nodes -keyout developer-id.key -out developer-id.csr -subj "/CN=Gabriel Dovat/C=CH"`
+2. developer.apple.com/account/resources/certificates/add → **Developer ID Application** → G2 Sub-CA → upload
+   the CSR → download `developerID_application.cer`.
+3. Import key and certificate into the login keychain. The macOS keychain can't read OpenSSL 3+ default
+   PKCS#12 encryption, so force the legacy algorithms:
+
+   ```sh
+   openssl x509 -inform der -in developerID_application.cer -out cert.pem
+   openssl pkcs12 -export -inkey developer-id.key -in cert.pem -out id.p12 -passout pass:tmp \
+     -keypbe PBE-SHA1-3DES -certpbe PBE-SHA1-3DES -macalg sha1
+   security import id.p12 -k ~/Library/Keychains/login.keychain-db -P tmp -T /usr/bin/codesign
+   security find-identity -v -p codesigning     # the new identity must be listed
+   rm developer-id.key id.p12 cert.pem developer-id.csr
+   ```
+
+4. If several Developer ID identities are valid at once, pick one explicitly:
+   `SIGN_IDENTITY="Developer ID Application: Gabriel Dovat (3QRRJY4K9G)" scripts/release.sh 0.3.0`.
+
+## Building without releasing
+
+| Command | Result |
+| --- | --- |
+| `scripts/bundle.sh` | `build/Fourchette.app`, signed (Developer ID if available, else ad-hoc) |
+| `VERSION=0.2.0 scripts/make-dmg.sh` | `build/Fourchette.dmg`, signed, notarized and stapled when credentials exist. Nothing is published. |
+| `scripts/release.sh 0.2.0` | All of the above, plus tag, push and GitHub release |
