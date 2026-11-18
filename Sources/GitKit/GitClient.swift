@@ -9,12 +9,12 @@ public enum GitError: Error, Equatable, LocalizedError {
 
     public var errorDescription: String? {
         switch self {
-        case .gitNotFound(let p): "git introuvable à \(p)"
-        case .notARepository(let u): "\(u.path) n'est pas un dépôt git"
+        case .gitNotFound(let p): "git not found at \(p)"
+        case .notARepository(let u): "\(u.path) is not a git repository"
         case .commandFailed(let args, let code, let err):
-            "git \(args.first ?? "") a échoué (\(code)) : \(err.trimmingCharacters(in: .whitespacesAndNewlines))"
-        case .parse(let what): "Sortie git illisible : \(what)"
-        case .cancelled: "Annulé"
+            "git \(args.first ?? "") failed (\(code)): \(err.trimmingCharacters(in: .whitespacesAndNewlines))"
+        case .parse(let what): "Unreadable git output: \(what)"
+        case .cancelled: "Cancelled"
         }
     }
 }
