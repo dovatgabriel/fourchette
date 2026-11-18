@@ -152,28 +152,28 @@ private struct Metadata: View {
     }
 }
 
+/// A per-file action shown on hover and in the context menu (stage, unstage, discard…).
+struct FileAction {
+    let symbol: String
+    let label: String
+    var destructive = false
+    let perform: (FileChange) -> Void
+}
+
 /// Files grouped under their directory: one dense header per folder, then its files.
 struct FileTree: View {
     @Environment(\.theme) private var theme
     let files: [FileChange]
     var stats: [String: (Int, Int)] = [:]
     @Binding var selection: String?
+    var actions: [FileAction] = []
+    var showsSummary = true
 
     var body: some View {
         let groups = Dictionary(grouping: files) { ($0.path as NSString).deletingLastPathComponent }
         let added = stats.values.reduce(0) { $0 + $1.0 }, removed = stats.values.reduce(0) { $0 + $1.1 }
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: theme.s2) {
-                Text(files.count == 1 ? "1 file" : "\(files.count) files")
-                Spacer(minLength: 0)
-                if added + removed > 0 {
-                    Text("+\(added)").foregroundStyle(theme.diffAddedText)
-                    Text("−\(removed)").foregroundStyle(theme.diffRemovedText)
-                }
-            }
-            .font(theme.small).foregroundStyle(theme.textTertiary)
-            .padding(.horizontal, theme.s2).padding(.bottom, theme.s1)
-
+            if showsSummary { summary(added: added, removed: removed) }
             ForEach(groups.keys.sorted(), id: \.self) { dir in
                 if !dir.isEmpty {
                     Text(dir).font(theme.small).foregroundStyle(theme.textTertiary).lineLimit(1).truncationMode(.head)
@@ -181,12 +181,26 @@ struct FileTree: View {
                         .frame(height: theme.treeFolderHeight)
                 }
                 ForEach(groups[dir]!.sorted { $0.path < $1.path }) { f in
-                    FileRow(file: f, stat: stats[f.path], indented: !dir.isEmpty, selected: selection == f.path) {
+                    FileRow(file: f, stat: stats[f.path], indented: !dir.isEmpty, selected: selection == f.path,
+                            actions: actions) {
                         selection = f.path
                     }
                 }
             }
         }
+    }
+
+    private func summary(added: Int, removed: Int) -> some View {
+        HStack(spacing: theme.s2) {
+            Text(files.count == 1 ? "1 file" : "\(files.count) files")
+            Spacer(minLength: 0)
+            if added + removed > 0 {
+                Text("+\(added)").foregroundStyle(theme.diffAddedText)
+                Text("−\(removed)").foregroundStyle(theme.diffRemovedText)
+            }
+        }
+        .font(theme.small).foregroundStyle(theme.textTertiary)
+        .padding(.horizontal, theme.s2).padding(.bottom, theme.s1)
     }
 }
 
@@ -196,10 +210,12 @@ private struct FileRow: View {
     let stat: (Int, Int)?
     let indented: Bool
     let selected: Bool
+    let actions: [FileAction]
     let action: () -> Void
     @State private var hovering = false
 
     var body: some View {
+        // Row-wide select button with the file actions overlaid on the right, so their clicks don't select.
         Button(action: action) {
             HStack(spacing: theme.s2) {
                 Text(String(file.kind.rawValue)).font(theme.codeSmall).foregroundStyle(theme.textTertiary).frame(width: 12)
@@ -222,7 +238,49 @@ private struct FileRow: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .overlay(alignment: .trailing) {
+            if hovering && !actions.isEmpty {
+                HStack(spacing: 2) {
+                    ForEach(actions, id: \.label) { a in
+                        InlineIconButton(symbol: a.symbol, label: a.label) { a.perform(file) }
+                    }
+                }
+                .padding(.trailing, theme.s1)
+                // Same layers as the row underneath, so the icons sit on an opaque, matching patch.
+                .background(selected ? theme.fill : theme.hover)
+                .background(theme.surface)
+            }
+        }
+        .contextMenu {
+            ForEach(actions, id: \.label) { a in
+                Button(a.label, role: a.destructive ? .destructive : nil) { a.perform(file) }
+            }
+        }
         .onHover { hovering = $0 }
         .animation(theme.quick, value: selected)
+    }
+}
+
+/// Small icon button for dense rows: no background until hovered.
+struct InlineIconButton: View {
+    @Environment(\.theme) private var theme
+    let symbol: String
+    let label: String
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: theme.iconSize - 1))
+                .foregroundStyle(hovering ? theme.textPrimary : theme.textSecondary)
+                .frame(width: 18, height: 18)
+                .background(hovering ? theme.fill : .clear, in: RoundedRectangle(cornerRadius: theme.radiusSmall))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .help(label)
+        .accessibilityLabel(label)
     }
 }

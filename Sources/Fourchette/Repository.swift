@@ -251,4 +251,38 @@ final class Repository: Identifiable {
       }
     }
   }
+
+  // MARK: index and working tree
+
+  func stage(_ paths: [String]) async {
+    await perform { try await $0.stage(paths) }
+    follow(paths, staged: true)
+  }
+
+  func unstage(_ paths: [String]) async {
+    await perform { try await $0.unstage(paths) }
+    follow(paths, staged: false)
+  }
+
+  /// Irreversible: the view confirms with the user before calling this.
+  func discard(_ paths: [String]) async {
+    let untracked = Set(status.entries.filter { $0.unstaged == .untracked }.map(\.path))
+    await perform {
+      try await $0.discard(
+        tracked: paths.filter { !untracked.contains($0) }, untracked: paths.filter(untracked.contains))
+    }
+    if let c = selectedChange, paths.contains(c.path), !c.staged { selectedChange = nil }
+  }
+
+  private func perform(_ op: (GitClient) async throws -> Void) async {
+    do { try await op(client) } catch { self.error = error.localizedDescription }
+    await refreshStatus()
+  }
+
+  /// The shown diff follows a file that just moved between Unstaged and Staged.
+  private func follow(_ paths: [String], staged: Bool) {
+    guard let c = selectedChange, paths.contains(c.path) else { return }
+    let entry = status.entries.first { $0.path == c.path }
+    if staged ? entry?.staged != nil : entry?.unstaged != nil { selectedChange = (c.path, staged) }
+  }
 }
