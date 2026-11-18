@@ -1,0 +1,8 @@
+diff --git a/crlf.txt b/crlf.txt
+new file mode 100644
+index 0000000..8561d5d
+--- /dev/null
++++ b/crlf.txt
+@@ -0,0 +1,2 @@
++line1
++line2

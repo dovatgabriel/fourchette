@@ -1,0 +1,11 @@
+3551d74792f643f9df240bbac25f6af1ea21f113388b2d4aeaeb10732c9582c96c0a6b518de8cb3d f6702f227c416bbe8e6c52cceb216dd7b4eb2b5fAda Lovelaceada@example.com1700043200HEAD -> mainMerge branch 'feat/ui'
+f6702f227c416bbe8e6c52cceb216dd7b4eb2b5f54f9237e86ac35e7be1a3041e52b55c945c755fcAda Lovelaceada@example.com1700028800feat/uifeat(ui): add logo
+54f9237e86ac35e7be1a3041e52b55c945c755fc0d2492bd14269ad09afc25e5f762f0ce45814821Ada Lovelaceada@example.com1700025200refactor: rename readme
+bf76db47f46542b6d2f30dc63dd15cfea3a365af388b2d4aeaeb10732c9582c96c0a6b518de8cb3dAda Lovelaceada@example.com1700039600fix/typofix: typo
+388b2d4aeaeb10732c9582c96c0a6b518de8cb3d0d2492bd14269ad09afc25e5f762f0ce45814821Ada Lovelaceada@example.com1700032400tag: v1.0fix: hotfix
+0d2492bd14269ad09afc25e5f762f0ce458148216e31a99716b253d65b94df7ab7d1612c2cdd2600 a88e78f1e3e2046467142acf3ab51afa1601e3c3Ada Lovelaceada@example.com1700021600Merge branch 'feat/login'
+a88e78f1e3e2046467142acf3ab51afa1601e3c35d078d2b7658c053afde4fb678027acf2d5e7651Ada Lovelaceada@example.com1700014400feat/loginfeat(auth): add logout
+5d078d2b7658c053afde4fb678027acf2d5e765134dd6127f29ebd1187e3102932434e69004e6432Ada Lovelaceada@example.com1700010800feat(auth): add login
+6e31a99716b253d65b94df7ab7d1612c2cdd260034dd6127f29ebd1187e3102932434e69004e6432Ada Lovelaceada@example.com1700018000docs: expand readme
+34dd6127f29ebd1187e3102932434e69004e64324eb599a65ab5b99f5cea3305c39ea16adcc9349cAda Lovelaceada@example.com1700007200feat: add crlf file
+4eb599a65ab5b99f5cea3305c39ea16adcc9349cAda Lovelaceada@example.com1700003600chore: initial commit
