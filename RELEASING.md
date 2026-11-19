@@ -115,6 +115,30 @@ git tag -a v0.2.0 -m "Fourchette 0.2.0" && git push origin HEAD v0.2.0
 gh release create v0.2.0 build/Fourchette.dmg --title "Fourchette 0.2.0" --generate-notes
 ```
 
+### A submission is stuck, but an earlier one of the same app was accepted
+
+This happened for 0.1.0: the DMG was built twice, the first submission was accepted and the second hung. The
+build is reproducible, so the app inside is the same and the accepted ticket covers it. Check that the app's
+`CDHash` is listed in the accepted ticket:
+
+```sh
+xcrun notarytool log <accepted-submission-id> --keychain-profile fourchette   # ticketContents → cdhash
+codesign -dvvv build/Fourchette.app 2>&1 | grep '^CDHash='
+```
+
+If it matches, staple the app and wrap it in a fresh, unsigned DMG. An unsigned DMG isn't checked by
+Gatekeeper; the stapled app is checked at first launch and passes.
+
+```sh
+xcrun stapler staple build/Fourchette.app
+spctl --assess --type execute -vv build/Fourchette.app      # → source=Notarized Developer ID
+staging=$(mktemp -d); cp -R build/Fourchette.app "$staging/"; ln -s /Applications "$staging/Applications"
+rm -f build/Fourchette.dmg
+hdiutil create -volname "Fourchette 0.2.0" -srcfolder "$staging" -fs HFS+ -format UDZO build/Fourchette.dmg
+```
+
+Then tag, push and `gh release create` by hand, as in *Notarization takes forever*.
+
 ### "working tree not clean"
 
 Commit or stash your changes. `build/` is ignored, so build output never blocks a release.
