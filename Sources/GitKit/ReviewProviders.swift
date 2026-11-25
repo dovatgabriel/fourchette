@@ -1,56 +1,99 @@
 import Foundation
 
-/// Where a review runs. Claude Code uses the `claude` CLI and its login; the others are HTTP APIs, two of them local.
+/// Who runs the model. Each vendor offers a login through its own CLI, an API key, or both.
+public enum ReviewVendor: String, CaseIterable, Sendable {
+  case anthropic, openAI, google, local
+
+  public var displayName: String {
+    switch self {
+    case .anthropic: "Anthropic"
+    case .openAI: "OpenAI"
+    case .google: "Google"
+    case .local: "Local"
+    }
+  }
+
+  /// Login first: it's the one that needs no key.
+  public var providers: [ReviewProvider] {
+    switch self {
+    case .anthropic: [.claudeCode, .anthropic]
+    case .openAI: [.codex, .openAI]
+    case .google: [.gemini]
+    case .local: [.local]
+    }
+  }
+}
+
+/// One way to run a review: a vendor's CLI with its login, a vendor's API with a key, or a local OpenAI-compatible server.
 public enum ReviewProvider: String, CaseIterable, Codable, Sendable {
-  case claudeCode, anthropic, openAI, gemini, ollama, lmStudio
+  case claudeCode, anthropic, codex, openAI, gemini, local
+
+  public var vendor: ReviewVendor {
+    switch self {
+    case .claudeCode, .anthropic: .anthropic
+    case .codex, .openAI: .openAI
+    case .gemini: .google
+    case .local: .local
+    }
+  }
 
   public var displayName: String {
     switch self {
     case .claudeCode: "Claude Code"
     case .anthropic: "Anthropic API"
-    case .openAI: "OpenAI"
-    case .gemini: "Google Gemini"
-    case .ollama: "Ollama"
-    case .lmStudio: "LM Studio"
+    case .codex: "Codex"
+    case .openAI: "OpenAI API"
+    case .gemini: "Gemini API"
+    case .local: "Local model"
     }
   }
 
   public var needsKey: Bool { self == .anthropic || self == .openAI || self == .gemini }
-  public var isLocal: Bool { self == .ollama || self == .lmStudio }
+  public var isLocal: Bool { self == .local }
 
-  public var defaultBaseURL: String? {
+  /// The CLI a login-based provider drives, and how to get and sign in to it.
+  public var cli: (name: String, brewCask: String, signIn: String)? {
     switch self {
-    case .claudeCode: nil
-    case .anthropic: "https://api.anthropic.com"
-    case .openAI: "https://api.openai.com/v1"
-    case .gemini: "https://generativelanguage.googleapis.com/v1beta"
-    case .ollama: "http://localhost:11434"
-    case .lmStudio: "http://localhost:1234/v1"
+    case .claudeCode: ("claude", "claude-code", "claude")
+    case .codex: ("codex", "codex", "codex login")
+    default: nil
     }
   }
 
-  /// shortcut: a fixed list for hosted providers, refresh it when they ship new models. Local servers list theirs live.
+  public var defaultBaseURL: String? {
+    switch self {
+    case .claudeCode, .codex: nil
+    case .anthropic: "https://api.anthropic.com"
+    case .openAI: "https://api.openai.com/v1"
+    case .gemini: "https://generativelanguage.googleapis.com/v1beta"
+    case .local: "http://localhost:1234/v1"
+    }
+  }
+
+  /// shortcut: a fixed list for hosted providers, refresh it when they ship new models. Local servers list theirs live;
+  /// Codex runs its own default model when none is given.
   public var suggestedModels: [String] {
     switch self {
     case .claudeCode: ["opus", "sonnet", "haiku"]
     case .anthropic: ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"]
     case .openAI: ["gpt-5.5", "gpt-5.4", "gpt-5.4-mini"]
     case .gemini: ["gemini-3.7-flash", "gemini-3.1-pro-preview", "gemini-2.5-pro"]
-    case .ollama, .lmStudio: []
+    case .codex, .local: []
     }
   }
 
   public var defaultModel: String? { suggestedModels.first }
+  public var allowsDefaultModel: Bool { self == .codex }
 
   /// Where the diff ends up, shown next to the picker.
   public var privacyNote: String {
     switch self {
-    case .claudeCode: "Runs the `claude` command with the account it's signed in to. No key stored."
-    case .anthropic: "Sent to Anthropic with your API key."
-    case .openAI: "Sent to OpenAI with your API key."
-    case .gemini: "Sent to Google with your API key."
-    case .ollama: "Stays on this Mac: Ollama runs the model locally."
-    case .lmStudio: "Stays on this Mac: LM Studio's local server runs the model. Load it with a context of 32k tokens or more, or long diffs get cut."
+    case .claudeCode: "Runs the `claude` command with the Claude account it's signed in to. It can read related files of the repository, never secrets like .env or keys."
+    case .codex: "Runs the `codex` command with the ChatGPT account it's signed in to, in a read-only sandbox. It can read related files of the repository."
+    case .anthropic: "Sent to Anthropic with your API key, kept in the macOS Keychain."
+    case .openAI: "Sent to OpenAI with your API key, kept in the macOS Keychain."
+    case .gemini: "Sent to Google with your API key, kept in the macOS Keychain. Google moved personal-account logins out of Gemini CLI, so only a key works here."
+    case .local: "Stays on this Mac. Any OpenAI-compatible server: LM Studio (http://localhost:1234/v1) or Ollama (http://localhost:11434/v1). Give the model a 32k context or more."
     }
   }
 }
@@ -119,8 +162,6 @@ public struct APIReviewer: Reviewer {
 
   static let timeout: TimeInterval = 600
   static let maxOutputTokens = 32_000
-  /// Ollama defaults to a few thousand tokens of context and silently drops the rest of the prompt.
-  static let localContextTokens = 32_768
   static let anthropicVersion = "2026-10-21"
   static let fallbackBeta = "server-side-fallback-2026-07-01"
 
@@ -153,8 +194,8 @@ public struct APIReviewer: Reviewer {
     let path: String
     let body: [String: Any]
     switch provider {
-    case .claudeCode:
-      preconditionFailure("Claude Code reviews go through ClaudeReviewer")
+    case .claudeCode, .codex:
+      preconditionFailure("CLI reviews go through their own reviewer")
     case .anthropic:
       path = "v1/messages"
       headers["x-api-key"] = key
@@ -170,7 +211,7 @@ public struct APIReviewer: Reviewer {
         anthropic["fallbacks"] = "default"
       }
       body = anthropic
-    case .openAI, .lmStudio:
+    case .openAI, .local:
       path = "chat/completions"
       if let key, !key.isEmpty { headers["Authorization"] = "Bearer \(key)" }
       body = [
@@ -185,12 +226,6 @@ public struct APIReviewer: Reviewer {
         "systemInstruction": ["parts": [["text": system]]],
         "contents": [["role": "user", "parts": [["text": user]]]],
         "generationConfig": ["responseMimeType": "application/json", "responseJsonSchema": schema],
-      ]
-    case .ollama:
-      path = "api/chat"
-      body = [
-        "model": model, "stream": false, "format": schema, "options": ["num_ctx": Self.localContextTokens],
-        "messages": [["role": "system", "content": system], ["role": "user", "content": user]],
       ]
     }
     var request = URLRequest(url: baseURL.appendingPathComponent(path), timeoutInterval: Self.timeout)
@@ -224,14 +259,14 @@ public struct APIReviewer: Reviewer {
   func answerText(_ data: Data) throws -> String {
     guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { throw ReviewError.unreadableAnswer }
     switch provider {
-    case .claudeCode:
-      preconditionFailure("Claude Code reviews go through ClaudeReviewer")
+    case .claudeCode, .codex:
+      preconditionFailure("CLI reviews go through their own reviewer")
     case .anthropic:
       if json["stop_reason"] as? String == "refusal" { throw ReviewError.refused("") }
       if json["stop_reason"] as? String == "max_tokens" { throw ReviewError.cutOff }
       let blocks = json["content"] as? [[String: Any]] ?? []
       return blocks.filter { $0["type"] as? String == "text" }.compactMap { $0["text"] as? String }.joined()
-    case .openAI, .lmStudio:
+    case .openAI, .local:
       let choice = (json["choices"] as? [[String: Any]])?.first
       let message = choice?["message"] as? [String: Any]
       if let refusal = message?["refusal"] as? String, !refusal.isEmpty { throw ReviewError.refused(refusal) }
@@ -245,23 +280,17 @@ public struct APIReviewer: Reviewer {
       if reason == "MAX_TOKENS" { throw ReviewError.cutOff }
       let parts = (candidate?["content"] as? [String: Any])?["parts"] as? [[String: Any]] ?? []
       return parts.compactMap { $0["text"] as? String }.joined()
-    case .ollama:
-      guard let content = (json["message"] as? [String: Any])?["content"] as? String else { throw ReviewError.unreadableAnswer }
-      return content
     }
   }
 
   // MARK: local models
 
-  /// Models installed on a local server, for the picker.
-  public static func localModels(_ provider: ReviewProvider, baseURL: URL, send: Send = { try await URLSession.shared.data(for: $0) })
-    async throws -> [String]
-  {
-    let path = provider == .ollama ? "api/tags" : "models"
-    let (data, _) = try await send(URLRequest(url: baseURL.appendingPathComponent(path), timeoutInterval: 5))
+  /// Models a local OpenAI-compatible server offers, for the picker.
+  public static func localModels(baseURL: URL, send: Send = { try await URLSession.shared.data(for: $0) }) async throws -> [String] {
+    let (data, _) = try await send(URLRequest(url: baseURL.appendingPathComponent("models"), timeoutInterval: 5))
     let json = try JSONSerialization.jsonObject(with: data) as? [String: Any]
-    let entries = (json?[provider == .ollama ? "models" : "data"] as? [[String: Any]]) ?? []
+    let entries = (json?["data"] as? [[String: Any]]) ?? []
     // Embedding models can't write a review.
-    return entries.compactMap { ($0[provider == .ollama ? "name" : "id"] as? String) }.filter { !$0.contains("embed") }.sorted()
+    return entries.compactMap { $0["id"] as? String }.filter { !$0.contains("embed") }.sorted()
   }
 }

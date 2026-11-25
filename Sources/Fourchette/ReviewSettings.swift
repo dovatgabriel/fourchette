@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 import GitKit
 import Security
 
@@ -28,23 +28,37 @@ enum ReviewSettings {
   static func reviewer() -> Result<(any Reviewer, model: String), ReviewSetupError> {
     let provider = provider
     let model = model(for: provider)
-    guard !model.isEmpty else { return .failure(.noModel(provider.displayName)) }
-    if provider == .claudeCode {
-      guard let claude = ClaudeReviewer.find() else { return .failure(.claudeMissing) }
+    guard !model.isEmpty || provider.allowsDefaultModel else { return .failure(.noModel(provider.displayName)) }
+    switch provider {
+    case .claudeCode:
+      guard let claude = ClaudeReviewer.find() else { return .failure(.notInstalled(provider.displayName)) }
       return .success((claude, model))
+    case .codex:
+      guard let codex = CodexReviewer.find() else { return .failure(.notInstalled(provider.displayName)) }
+      return .success((codex, model))
+    default:
+      guard let url = baseURL(for: provider) else { return .failure(.badAddress(provider.displayName)) }
+      return .success((APIReviewer(provider: provider, baseURL: url, key: Keychain.read(provider.rawValue)), model))
     }
-    guard let url = baseURL(for: provider) else { return .failure(.badAddress(provider.displayName)) }
-    return .success((APIReviewer(provider: provider, baseURL: url, key: Keychain.read(provider.rawValue)), model))
+  }
+
+  /// A Terminal window running the CLI's sign-in, through a throwaway .command file: no Automation permission needed.
+  static func openSignIn(for provider: ReviewProvider) throws {
+    guard let command = provider.cli?.signIn else { return }
+    let script = FileManager.default.temporaryDirectory.appendingPathComponent("fourchette-sign-in-\(UUID().uuidString).command")
+    try "#!/bin/zsh -l\n\(command)\n".write(to: script, atomically: true, encoding: .utf8)
+    try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: script.path)
+    NSWorkspace.shared.open(script)
   }
 }
 
 enum ReviewSetupError: Error, LocalizedError {
-  case noModel(String), claudeMissing, badAddress(String)
+  case noModel(String), notInstalled(String), badAddress(String)
 
   var errorDescription: String? {
     switch self {
     case .noModel(let provider): "Pick a \(provider) model in Settings (⌘,)."
-    case .claudeMissing: ReviewError.claudeNotInstalled.localizedDescription
+    case .notInstalled(let tool): ReviewError.notInstalled(tool).localizedDescription
     case .badAddress(let provider): "The \(provider) address in Settings isn't a valid URL."
     }
   }

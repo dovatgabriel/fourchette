@@ -34,7 +34,7 @@
 - **Branches, tags and stashes** from their context menus: check out, create, rename, delete, push tags, apply, pop and drop stashes.
 - **Merge, rebase, cherry-pick and revert** from a commit or branch context menu. Conflicts get their own list, with mark resolved, continue and abort.
 - **CI, live**: pipeline status on branches, commits and open pull/merge requests, jobs with durations, logs and retry in the commit detail. Turn it on in Settings (<kbd>⌘</kbd><kbd>,</kbd>); it uses the `gh` or `glab` CLI you're already logged into.
-- **Code review by Claude**: reviews the current branch against a base (committed and uncommitted changes), shows each comment under its line in the diff, and applies suggested fixes in one click before committing them. Pick the provider in Settings: Claude Code (the `claude` CLI and its login, no key), the Anthropic, OpenAI or Gemini APIs (key kept in the Keychain), or a local model through Ollama or LM Studio.
+- **Code review by Claude**: reviews the current branch against a base (committed and uncommitted changes), shows each comment under its line in the diff, and applies suggested fixes in one click before committing them. Pick the provider in Settings: Anthropic or OpenAI with your account login (through the `claude` or `codex` CLI, which Fourchette offers to install) or an API key, Google with an API key, or a local model (LM Studio, Ollama or any OpenAI-compatible server). Keys stay in the Keychain.
 - **File history and blame**, following renames, from any file's context menu.
 - **Search** commits by message, author or hash.
 - **Tabs** for several repositories, recent repositories, drag a folder onto the window to open it.

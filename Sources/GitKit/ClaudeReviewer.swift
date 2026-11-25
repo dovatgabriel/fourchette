@@ -1,8 +1,8 @@
 import Foundation
 
 public enum ReviewError: Error, Equatable, LocalizedError {
-  case claudeNotInstalled
-  case notLoggedIn
+  case notInstalled(String)
+  case notLoggedIn(String, String)
   case missingKey(String)
   case badKey(String)
   case rateLimited(String)
@@ -14,8 +14,8 @@ public enum ReviewError: Error, Equatable, LocalizedError {
 
   public var errorDescription: String? {
     switch self {
-    case .claudeNotInstalled: "Claude Code isn't installed. Install it, then sign in with `claude` in a terminal."
-    case .notLoggedIn: "Claude Code isn't signed in. Run `claude` in a terminal and log in, then retry."
+    case .notInstalled(let tool): "\(tool) isn't installed. Install it from Settings (⌘,), then sign in."
+    case .notLoggedIn(let tool, let command): "\(tool) isn't signed in. Sign in from Settings (⌘,), or run `\(command)` in a terminal, then retry."
     case .missingKey(let provider): "Add your \(provider) key in Settings to run reviews with it."
     case .badKey(let provider): "\(provider) rejected the API key. Check it in Settings."
     case .rateLimited(let provider): "\(provider) is rate limiting this key. Wait a moment, then retry."
@@ -45,6 +45,16 @@ public actor ClaudeReviewer: Reviewer {
     self.toolPath = toolPath
   }
 
+  /// `claude auth status` reports `"loggedIn": true` once signed in.
+  public static func isSignedIn(toolPath: String) async -> Bool {
+    var env = ProcessInfo.processInfo.environment
+    env["PATH"] = Subprocess.pathVariable
+    guard let result = try? await Subprocess.run(toolPath, ["auth", "status"], in: FileManager.default.temporaryDirectory, environment: env),
+      let json = try? JSONSerialization.jsonObject(with: result.stdout) as? [String: Any]
+    else { return false }
+    return json["loggedIn"] as? Bool == true
+  }
+
   /// nil when Claude Code isn't installed.
   public static func find() -> ClaudeReviewer? {
     Subprocess.findTool("claude").map(ClaudeReviewer.init)
@@ -59,7 +69,7 @@ public actor ClaudeReviewer: Reviewer {
       result = try await Subprocess.run(
         toolPath, Self.arguments(model: model), in: root, environment: env, input: Data(ReviewPrompt.user(context).utf8))
     } catch is Subprocess.LaunchFailed {
-      throw ReviewError.claudeNotInstalled
+      throw ReviewError.notInstalled("Claude Code")
     }
     try Task.checkCancellation()
     return try Self.parse(stdout: result.stdout, stderr: result.stderr).result(for: context)
@@ -98,7 +108,7 @@ public actor ClaudeReviewer: Reviewer {
     if envelope.isError == true {
       let message = envelope.result ?? envelope.subtype ?? "unknown error"
       let lower = message.lowercased()
-      if lower.contains("log in") || lower.contains("login") || lower.contains("not logged") { throw ReviewError.notLoggedIn }
+      if lower.contains("log in") || lower.contains("login") || lower.contains("not logged") { throw ReviewError.notLoggedIn("Claude Code", "claude") }
       throw ReviewError.failed(String(message.prefix(500)))
     }
     guard let answer = envelope.structuredOutput else { throw ReviewError.unreadableAnswer }

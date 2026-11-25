@@ -37,10 +37,13 @@ Short log of choices that are not obvious from the code.
 - The answer comes back as `structured_output` validated against a JSON schema (`--json-schema`), so there is no lenient JSON scraping.
 - Each comment carries a verbatim copy of its lines; it is re-anchored on that copy, falls back to a whole-file comment when it can't be found, and Apply refuses rather than guess. After an apply, the file's other comments are re-anchored on the new content.
 - Reviews live in memory only; a new review replaces the previous one.
-- Providers: Claude Code (CLI), Anthropic / OpenAI / Gemini APIs, Ollama and LM Studio (OpenAI-compatible, local). HTTP providers get one request in their structured-output mode (`output_config.format`, `response_format: json_schema`, `responseJsonSchema`, Ollama `format`) with the same schema, and no file tools: only Claude Code can read related files.
+- Providers are grouped by vendor, login before key: Anthropic (Claude Code CLI or API key), OpenAI (Codex CLI or API key), Google (API key only: Google moved personal-account logins from Gemini CLI to another tool, and Gemini CLI has neither a schema nor a read-only mode), Local (any OpenAI-compatible server: LM Studio, Ollama's `/v1`).
+- Login providers drive the vendor's CLI with its saved login, so no key is stored. Codex runs `codex exec --sandbox read-only --ignore-user-config --ephemeral --output-schema … --output-last-message …` with the prompt on stdin. Unlike Claude Code it has no per-file deny rules: the prompt asks it to stay away from secrets.
+- A missing CLI is installed from Settings with `brew install --cask claude-code|codex` (plain binaries, no password); sign-in opens Terminal through a throwaway `.command` file, so no Automation permission is needed. The status is checked again whenever the app becomes active.
+- HTTP providers get one request in their structured-output mode (`output_config.format`, `response_format: json_schema`, `responseJsonSchema`) with the same schema, and no file tools.
 - Anthropic API requests set `effort: high` and opt into `fallbacks: "default"` (beta `server-side-fallback-2026-07-01`) except on Haiku, which has no server-side fallback.
-- API keys live in the login Keychain (generic password per provider, accessible when unlocked), never in UserDefaults. Ollama gets `num_ctx` 32k because its default context silently drops most of the prompt; LM Studio's context is set when the model is loaded.
-- Provider marks are Simple Icons SVGs (CC0) rendered by `NSImage` as template images; LM Studio uses a system symbol.
+- API keys live in the login Keychain (generic password per provider, accessible when unlocked), never in UserDefaults. A local model's context length is set in the server (LM Studio when loading, Ollama's model settings); 32k or more fits a typical branch.
+- Vendor marks are Simple Icons SVGs (CC0) rendered by `NSImage` as template images; Local uses a system symbol.
 
 ## Graph
 - Lanes never move sideways. A freed lane leaves a hole that the next branch reuses. Only edges touching a node are diagonal, so there are no confusing crossings.

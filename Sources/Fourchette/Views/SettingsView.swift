@@ -24,7 +24,7 @@ struct SettingsView: View {
     }
 }
 
-/// Provider grid, then that provider's model, key or server address, and where the code goes.
+/// One tile per vendor, then login or API key, then the model, key or server address, and where the code goes.
 private struct ReviewSettingsSection: View {
     @AppStorage(ReviewSettings.providerKey) private var provider = ReviewProvider.claudeCode
     @State private var model = ""
@@ -36,15 +36,27 @@ private struct ReviewSettingsSection: View {
 
     var body: some View {
         Section("Code Review") {
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 3), spacing: 8) {
-                ForEach(ReviewProvider.allCases, id: \.self) { p in
-                    ProviderTile(provider: p, selected: p == provider) { provider = p }
+            HStack(spacing: 8) {
+                ForEach(ReviewVendor.allCases, id: \.self) { vendor in
+                    VendorTile(vendor: vendor, selected: vendor == provider.vendor) {
+                        if vendor != provider.vendor { provider = vendor.providers[0] }
+                    }
                 }
             }
             .padding(.vertical, 4)
 
+            if provider.vendor.providers.count > 1 {
+                Picker("Connect with", selection: $provider) {
+                    ForEach(provider.vendor.providers, id: \.self) { p in
+                        Text(p.cli != nil ? "Account login" : "API key").tag(p)
+                    }
+                }
+                .pickerStyle(.segmented)
+            }
+            if provider.cli != nil { CLIRow(provider: provider) }
+
             HStack {
-                TextField("Model", text: $model, prompt: Text(provider.isLocal ? "Pick an installed model" : "Model name"))
+                TextField("Model", text: $model, prompt: Text(modelPrompt))
                     .onSubmit(saveModel)
                     .onChange(of: model) { saveModel() }
                 Menu {
@@ -55,9 +67,8 @@ private struct ReviewSettingsSection: View {
                 .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
                 .disabled(choices.isEmpty)
             }
-
             if provider.needsKey {
-                SecureField("API key", text: $key, prompt: Text("Paste your \(provider.displayName) key"))
+                SecureField("API key", text: $key, prompt: Text("Paste your \(provider.vendor.displayName) key"))
                     .onChange(of: key) { saveKey() }
                 if let keyError { Text(keyError).font(.callout).foregroundStyle(.red) }
             }
@@ -67,17 +78,16 @@ private struct ReviewSettingsSection: View {
                     .onChange(of: address) { UserDefaults.standard.set(address, forKey: ReviewSettings.baseURLKey(provider)) }
                 if let localError { Text(localError).font(.callout).foregroundStyle(.secondary) }
             }
-            Text(note).font(.callout).foregroundStyle(.secondary)
+            Text(provider.privacyNote).font(.callout).foregroundStyle(.secondary)
         }
         .task(id: provider) { await load() }
     }
 
     private var choices: [String] { provider.isLocal ? localModels : provider.suggestedModels }
 
-    private var note: String {
-        let keyNote = provider.needsKey ? " The key is stored in your macOS Keychain." : ""
-        let toolsNote = provider == .claudeCode ? " It can also read related files of the repository; other providers only see the diff and the changed files." : ""
-        return provider.privacyNote + keyNote + toolsNote
+    private var modelPrompt: String {
+        if provider.allowsDefaultModel { return "Codex's default model" }
+        return provider.isLocal ? "Pick a model the server offers" : "Model name"
     }
 
     private func load() async {
@@ -96,12 +106,12 @@ private struct ReviewSettingsSection: View {
             return
         }
         do {
-            localModels = try await APIReviewer.localModels(provider, baseURL: url)
-            localError = localModels.isEmpty ? "No model installed in \(provider.displayName) yet." : nil
+            localModels = try await APIReviewer.localModels(baseURL: url)
+            localError = localModels.isEmpty ? "The server has no model loaded yet." : nil
             if model.isEmpty, let first = localModels.first { model = first }
         } catch {
             localModels = []
-            localError = "\(provider.displayName) isn't answering at \(url.absoluteString). Start it, then reopen Settings."
+            localError = "Nothing is answering at \(url.absoluteString). Start LM Studio's or Ollama's server, then reopen Settings."
         }
     }
 
@@ -119,18 +129,92 @@ private struct ReviewSettingsSection: View {
     }
 }
 
-private struct ProviderTile: View {
+/// Whether the provider's CLI is there and signed in, with the step that's missing: install, then sign in.
+private struct CLIRow: View {
     let provider: ReviewProvider
+    @State private var status: ReviewCLI.Status?
+    @State private var installing = false
+    @State private var problem: String?
+
+    var body: some View {
+        let name = provider.displayName
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                switch status {
+                case nil:
+                    ProgressView().controlSize(.small)
+                    Text("Checking \(name)…").foregroundStyle(.secondary)
+                case .signedIn:
+                    Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+                    Text("\(name) is installed and signed in.")
+                case .signedOut:
+                    Image(systemName: "person.crop.circle.badge.exclamationmark").foregroundStyle(.orange)
+                    Text("\(name) isn't signed in.")
+                    Spacer(minLength: 0)
+                    Button("Sign In…") { signIn() }
+                case .missing:
+                    Image(systemName: "arrow.down.circle").foregroundStyle(.secondary)
+                    Text("\(name) isn't installed.")
+                    Spacer(minLength: 0)
+                    if installing {
+                        ProgressView().controlSize(.small)
+                    } else if ReviewCLI.canInstall {
+                        Button("Install") { Task { await install() } }
+                    }
+                }
+            }
+            if status == .missing, !ReviewCLI.canInstall, let cask = provider.cli?.brewCask {
+                Text("Install Homebrew, or run `brew install --cask \(cask)` once it's there.").font(.callout).foregroundStyle(.secondary)
+            }
+            if status == .signedOut {
+                Text("Sign-in opens a Terminal window; come back here once it's done.").font(.callout).foregroundStyle(.secondary)
+            }
+            if let problem { Text(problem).font(.callout).foregroundStyle(.red).textSelection(.enabled) }
+        }
+        .task(id: provider) { await refresh() }
+        // Sign-in happens in Terminal: check again when the user comes back.
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            Task { await refresh() }
+        }
+    }
+
+    private func refresh() async {
+        status = await ReviewCLI.status(of: provider)
+    }
+
+    private func install() async {
+        installing = true
+        problem = nil
+        do {
+            try await ReviewCLI.install(provider)
+        } catch {
+            problem = error.localizedDescription
+        }
+        installing = false
+        await refresh()
+    }
+
+    private func signIn() {
+        do {
+            try ReviewSettings.openSignIn(for: provider)
+            problem = nil
+        } catch {
+            problem = error.localizedDescription
+        }
+    }
+}
+
+private struct VendorTile: View {
+    let vendor: ReviewVendor
     let selected: Bool
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
             VStack(spacing: 6) {
-                ProviderIcon(provider: provider).frame(width: 22, height: 22)
-                Text(provider.displayName).font(.callout).lineLimit(1)
-                Text(provider.isLocal ? "Local" : provider.needsKey ? "API key" : "Signed-in CLI")
-                    .font(.caption2).foregroundStyle(.secondary)
+                VendorIcon(vendor: vendor).frame(width: 22, height: 22)
+                Text(vendor.displayName).font(.callout).lineLimit(1)
+                Text(subtitle).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
             }
             .frame(maxWidth: .infinity)
             .padding(.vertical, 10)
@@ -139,39 +223,46 @@ private struct ProviderTile: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(provider.displayName)
+        .accessibilityLabel(vendor.displayName)
         .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    private var subtitle: String {
+        switch vendor {
+        case .anthropic, .openAI: "Login or API key"
+        case .google: "API key"
+        case .local: "LM Studio, Ollama…"
+        }
     }
 }
 
-/// The provider's mark, tinted like text. LM Studio has no bundled mark and uses a system symbol.
-struct ProviderIcon: View {
-    let provider: ReviewProvider
+/// The vendor's mark, tinted like text. Local has no mark and uses a system symbol.
+struct VendorIcon: View {
+    let vendor: ReviewVendor
 
     var body: some View {
-        if let image = Self.image(for: provider) {
+        if let image = Self.image(for: vendor) {
             Image(nsImage: image).resizable().scaledToFit()
         } else {
             Image(systemName: "desktopcomputer").resizable().scaledToFit()
         }
     }
 
-    @MainActor private static var cache: [ReviewProvider: NSImage] = [:]
+    @MainActor private static var cache: [ReviewVendor: NSImage] = [:]
 
-    @MainActor static func image(for provider: ReviewProvider) -> NSImage? {
-        if let cached = cache[provider] { return cached }
+    @MainActor static func image(for vendor: ReviewVendor) -> NSImage? {
+        if let cached = cache[vendor] { return cached }
         let name: String
-        switch provider {
-        case .claudeCode, .anthropic: name = "anthropic"
+        switch vendor {
+        case .anthropic: name = "anthropic"
         case .openAI: name = "openai"
-        case .gemini: name = "google"
-        case .ollama: name = "ollama"
-        case .lmStudio: return nil
+        case .google: name = "google"
+        case .local: return nil
         }
         guard let url = AppResources.bundle.url(forResource: name, withExtension: "svg", subdirectory: "ProviderIcons"),
               let image = NSImage(contentsOf: url) else { return nil }
         image.isTemplate = true
-        cache[provider] = image
+        cache[vendor] = image
         return image
     }
 }

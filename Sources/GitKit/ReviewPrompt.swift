@@ -96,7 +96,7 @@ public enum ReviewPrompt {
 
   static let toolRules = """
     Tools:
-    - You may use Read, Grep and Glob to look at related files in the repository; paths are relative to its root.
+    - You may look at related files of the repository with your read-only tools; paths are relative to its root. Never open secrets such as .env files or keys.
     - Read only what the diff needs (a called signature, an existing test); the diff already contains the changed files.
     - At most \(maxToolCalls) tool calls per review.
     """

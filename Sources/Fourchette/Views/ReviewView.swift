@@ -59,8 +59,8 @@ private struct ReviewHeader: View {
             }
             SettingsLink {
                 HStack(spacing: theme.s2) {
-                    ProviderIcon(provider: provider).frame(width: 12, height: 12)
-                    Text(ReviewSettings.model(for: provider)).lineLimit(1)
+                    VendorIcon(vendor: provider.vendor).frame(width: 12, height: 12)
+                    Text(ReviewSettings.model(for: provider).isEmpty ? provider.displayName : ReviewSettings.model(for: provider)).lineLimit(1)
                 }
                 .font(theme.small).foregroundStyle(theme.textTertiary)
             }

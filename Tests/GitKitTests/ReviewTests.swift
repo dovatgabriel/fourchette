@@ -151,7 +151,7 @@ import Testing
   }
 
   @Test func typesTheFailures() {
-    #expect(throws: ReviewError.notLoggedIn) {
+    #expect(throws: ReviewError.notLoggedIn("Claude Code", "claude")) {
       try ClaudeReviewer.parse(stdout: envelope(#""is_error":true,"result":"Not logged in · Please run /login""#), stderr: Data())
     }
     #expect(throws: ReviewError.refused("no")) {
@@ -251,11 +251,11 @@ import Testing
 
   @Test func openAICompatibleAndGeminiAndOllamaShapes() async throws {
     let openAI = #"{"choices":[{"finish_reason":"stop","message":{"content":\#(quoted(Self.answer))}}]}"#
-    for provider in [ReviewProvider.openAI, .lmStudio] {
-      let (r, box) = reviewer(provider, key: provider == .lmStudio ? nil : "k", body: openAI)
+    for provider in [ReviewProvider.openAI, .local] {
+      let (r, box) = reviewer(provider, key: provider == .local ? nil : "k", body: openAI)
       #expect(try await r.review(Self.context, in: URL(fileURLWithPath: "/"), model: "m").comments.count == 1)
       #expect(box.request?.url?.lastPathComponent == "completions")
-      #expect(box.request?.value(forHTTPHeaderField: "Authorization") == (provider == .lmStudio ? nil : "Bearer k"))
+      #expect(box.request?.value(forHTTPHeaderField: "Authorization") == (provider == .local ? nil : "Bearer k"))
       let body = try json(box.request)
       #expect((body["response_format"] as? [String: Any])?["type"] as? String == "json_schema")
     }
@@ -265,26 +265,20 @@ import Testing
     #expect(try await g.review(Self.context, in: URL(fileURLWithPath: "/"), model: "gemini-3.7-flash").comments.count == 1)
     #expect(gbox.request?.url?.absoluteString.hasSuffix("models/gemini-3.7-flash:generateContent") == true)
     #expect(gbox.request?.value(forHTTPHeaderField: "x-goog-api-key") == "k")
-
-    let ollama = #"{"message":{"role":"assistant","content":\#(quoted("```json\n" + Self.answer + "\n```"))}}"#
-    let (o, obox) = reviewer(.ollama, key: nil, body: ollama)
-    #expect(try await o.review(Self.context, in: URL(fileURLWithPath: "/"), model: "qwen").comments.count == 1)
-    let ollamaBody = try json(obox.request)
-    #expect((ollamaBody["options"] as? [String: Any])?["num_ctx"] as? Int == 32_768)
   }
 
   @Test func failuresAreTyped() async {
     let root = URL(fileURLWithPath: "/")
-    await #expect(throws: ReviewError.missingKey("OpenAI")) {
+    await #expect(throws: ReviewError.missingKey("OpenAI API")) {
       try await reviewer(.openAI, key: nil, body: "{}").0.review(Self.context, in: root, model: "m")
     }
     await #expect(throws: ReviewError.badKey("Anthropic API")) {
       try await reviewer(.anthropic, status: 401, body: #"{"error":{"message":"invalid x-api-key"}}"#).0.review(Self.context, in: root, model: "m")
     }
-    await #expect(throws: ReviewError.rateLimited("Google Gemini")) {
+    await #expect(throws: ReviewError.rateLimited("Gemini API")) {
       try await reviewer(.gemini, status: 429, body: "{}").0.review(Self.context, in: root, model: "m")
     }
-    await #expect(throws: ReviewError.failed("OpenAI answered 400: bad schema")) {
+    await #expect(throws: ReviewError.failed("OpenAI API answered 400: bad schema")) {
       try await reviewer(.openAI, status: 400, body: #"{"error":{"message":"bad schema"}}"#).0.review(Self.context, in: root, model: "m")
     }
     await #expect(throws: ReviewError.cutOff) {
@@ -293,22 +287,75 @@ import Testing
     await #expect(throws: ReviewError.refused("no")) {
       try await reviewer(.openAI, body: #"{"choices":[{"message":{"refusal":"no","content":null}}]}"#).0.review(Self.context, in: root, model: "m")
     }
-    let down = APIReviewer(provider: .ollama, baseURL: URL(string: "http://localhost:11434")!, key: nil) { _ in throw URLError(.cannotConnectToHost) }
-    await #expect(throws: ReviewError.unreachable("Ollama", "http://localhost:11434")) {
+    let down = APIReviewer(provider: .local, baseURL: URL(string: "http://localhost:11434/v1")!, key: nil) { _ in throw URLError(.cannotConnectToHost) }
+    await #expect(throws: ReviewError.unreachable("Local model", "http://localhost:11434/v1")) {
       try await down.review(Self.context, in: root, model: "m")
     }
   }
 
   @Test func listsLocalModels() async throws {
-    let ollama = try await APIReviewer.localModels(.ollama, baseURL: URL(string: "http://x")!) { r in
-      #expect(r.url?.path == "/api/tags")
-      return (Data(#"{"models":[{"name":"qwen2.5-coder:32b"},{"name":"llama3.2:latest"}]}"#.utf8), URLResponse())
-    }
-    #expect(ollama == ["llama3.2:latest", "qwen2.5-coder:32b"])
-    let lm = try await APIReviewer.localModels(.lmStudio, baseURL: URL(string: "http://x/v1")!) { r in
+    let models = try await APIReviewer.localModels(baseURL: URL(string: "http://x/v1")!) { r in
       #expect(r.url?.path == "/v1/models")
-      return (Data(#"{"data":[{"id":"qwen/qwen3-vl-8b"},{"id":"text-embedding-nomic-embed-text-v1.5"}]}"#.utf8), URLResponse())
+      return (Data(#"{"data":[{"id":"qwen/qwen3-vl-8b"},{"id":"llama3.2:latest"},{"id":"text-embedding-nomic-embed-text-v1.5"}]}"#.utf8), URLResponse())
     }
-    #expect(lm == ["qwen/qwen3-vl-8b"])
+    #expect(models == ["llama3.2:latest", "qwen/qwen3-vl-8b"])
+  }
+
+  @Test func vendorsOfferLoginBeforeKey() {
+    #expect(ReviewVendor.anthropic.providers == [.claudeCode, .anthropic])
+    #expect(ReviewVendor.openAI.providers == [.codex, .openAI])
+    #expect(ReviewProvider.allCases.allSatisfy { $0.vendor.providers.contains($0) })
+    #expect(ReviewProvider.allCases.filter { $0.cli != nil } == [.claudeCode, .codex])
+  }
+}
+
+@Suite struct CodexReviewerTests {
+  private static let context = ReviewContext(
+    branch: "feat", base: "main", baseCommit: "x",
+    diffs: [FileDiff(change: FileChange(path: "f.swift", oldPath: nil, kind: .modified), isBinary: false, hunks: [])],
+    contents: ["f.swift": "a\nlet x = 1\nb\n"], recentCommits: [], readme: nil)
+
+  /// A stand-in `codex` that records its arguments and stdin, then writes the answer where `-o` points.
+  private func fakeCodex(exitCode: Int = 0, stderr: String = "") throws -> URL {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("fake-codex-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    let fake = dir.appendingPathComponent("codex")
+    let answer = #"{"summary":"ok","comments":[{"filePath":"f.swift","startLine":2,"endLine":2,"severity":"BUG","category":"logic","title":"t","message":"m","originalSnippet":"let x = 1","suggestion":"let x = 2"}]}"#
+    try """
+      #!/bin/sh
+      printf '%s\\n' "$@" > "\(dir.path)/args.txt"
+      cat > "\(dir.path)/stdin.txt"
+      out=""; prev=""
+      for a in "$@"; do [ "$prev" = "--output-last-message" ] && out="$a"; [ "$prev" = "--output-schema" ] && cp "$a" "\(dir.path)/schema.json"; prev="$a"; done
+      [ \(exitCode) -eq 0 ] && printf '%s' '\(answer)' > "$out"
+      printf '%s' '\(stderr)' >&2
+      exit \(exitCode)
+      """.write(to: fake, atomically: true, encoding: .utf8)
+    try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: fake.path)
+    return dir
+  }
+
+  @Test func runsReadOnlyWithTheSchemaAndReadsTheLastMessage() async throws {
+    let dir = try fakeCodex()
+    let result = try await CodexReviewer(toolPath: dir.appendingPathComponent("codex").path).review(Self.context, in: dir, model: "")
+    #expect(result.comments.first?.startLine == 2 && result.comments.first?.canApply == true)
+    let args = try String(contentsOf: dir.appendingPathComponent("args.txt"), encoding: .utf8)
+    #expect(args.hasPrefix("exec\n--sandbox\nread-only\n") && args.contains("--ephemeral") && args.contains("--ignore-user-config"))
+    #expect(!args.contains("--model") && args.hasSuffix("-\n"))
+    #expect(try String(contentsOf: dir.appendingPathComponent("stdin.txt"), encoding: .utf8).contains("## Diff"))
+    #expect(try String(contentsOf: dir.appendingPathComponent("schema.json"), encoding: .utf8).contains("originalSnippet"))
+  }
+
+  @Test func passesAChosenModel() {
+    let args = CodexReviewer.arguments(root: URL(fileURLWithPath: "/r"), model: "gpt-5.5", schema: URL(fileURLWithPath: "/s"), answer: URL(fileURLWithPath: "/a"))
+    #expect(args.suffix(3) == ["--model", "gpt-5.5", "-"])
+  }
+
+  @Test func mapsFailures() async throws {
+    let signedOut = try fakeCodex(exitCode: 1, stderr: "Error: not logged in. Run codex login")
+    await #expect(throws: ReviewError.notLoggedIn("Codex", "codex login")) {
+      try await CodexReviewer(toolPath: signedOut.appendingPathComponent("codex").path).review(Self.context, in: signedOut, model: "")
+    }
+    #expect(CodexReviewer.failure("boom\nmodel overloaded") == .failed("boom model overloaded"))
   }
 }
