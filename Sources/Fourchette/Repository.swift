@@ -157,11 +157,7 @@ final class Repository: Identifiable {
     refreshCI()
   }
 
-  /// HEAD and every branch that has an upstream: the commits whose pipelines matter.
-  func refreshCI() {
-    let pushed = branches.filter { !$0.isRemote && $0.upstream != nil }.map(\.sha)
-    ci?.refresh(Array(Set([status.headSHA].compactMap { $0 } + pushed)))
-  }
+  func refreshCI() { ci?.refresh() }
 
   // MARK: history
 

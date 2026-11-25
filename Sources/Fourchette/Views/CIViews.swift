@@ -49,7 +49,7 @@ struct CIStatusIcon: View {
     }
 }
 
-/// The commit's pipeline in the detail pane: overall status, then each job with its duration, log and retry.
+/// The commit's pipeline in the detail pane, only when it had one: overall status, then each job with its duration, log and retry.
 struct ChecksView: View {
     @Environment(\.theme) private var theme
     let monitor: CIMonitor
@@ -57,7 +57,8 @@ struct ChecksView: View {
     @State private var shownLog: CIJob?
 
     var body: some View {
-        Group {
+        // A stack, not a Group: an empty Group is no view at all, and its `.task` would never run.
+        VStack(alignment: .leading, spacing: 0) {
             if let pipeline = monitor.pipelines[sha] {
                 VStack(alignment: .leading, spacing: theme.s1) {
                     HStack(spacing: theme.s2) {
@@ -71,12 +72,15 @@ struct ChecksView: View {
                     .font(theme.small).foregroundStyle(theme.textTertiary)
                     .padding(.horizontal, theme.s2).padding(.bottom, theme.s1)
                     ForEach(pipeline.jobs) { job in
-                        JobRow(job: job, showLog: { shownLog = job }, retry: { Task { await monitor.retry(job, of: sha) } })
+                        JobRow(job: job, showLog: { shownLog = job }, retry: { Task { await monitor.retry(job) } })
                     }
                 }
+            } else if let failure = monitor.failure {
+                Text("Checks unavailable: \(failure)").font(theme.small).foregroundStyle(theme.textTertiary)
+                    .lineLimit(2).textSelection(.enabled)
             }
         }
-        .task(id: sha) { await monitor.loadIfNeeded(sha) }
+        .task(id: sha) { await monitor.show(sha) }
         .sheet(item: $shownLog) { JobLogSheet(monitor: monitor, job: $0) }
     }
 }

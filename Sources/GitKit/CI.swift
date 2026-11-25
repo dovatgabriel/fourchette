@@ -69,6 +69,8 @@ public struct ChangeRequest: Identifiable, Hashable, Sendable {
   public let sha: String
   public let url: URL?
   public let isDraft: Bool
+  /// Rollup of the head commit's checks when the listing provides it (GitHub), nil otherwise.
+  public let status: CIStatus?
 }
 
 public enum CIError: Error, LocalizedError, Equatable {
@@ -171,11 +173,20 @@ public actor CIClient {
     }
   }
 
+  /// Overall status of the commits with the most recent pipelines (GitHub: Actions workflow runs), in one request.
+  /// Enough for badges; jobs come from `pipeline(for:)` when a commit is opened.
+  public func recentStatuses() async throws -> [String: CIStatus] {
+    switch provider {
+    case .github: try CIParse.githubRecentStatuses(try await api("repos/\(project)/actions/runs?per_page=100"))
+    case .gitlab: try CIParse.gitlabRecentStatuses(try await api("projects/\(encodedProject)/pipelines?per_page=100"))
+    }
+  }
+
   public func changeRequests() async throws -> [ChangeRequest] {
     switch provider {
     case .github:
       return try CIParse.githubPulls(
-        try await run(["pr", "list", "--repo", "\(host)/\(project)", "--json", "number,title,headRefName,headRefOid,url,isDraft", "--limit", "50"]))
+        try await run(["pr", "list", "--repo", "\(host)/\(project)", "--json", "number,title,headRefName,headRefOid,url,isDraft,statusCheckRollup", "--limit", "50"]))
     case .gitlab:
       return try CIParse.gitlabMerges(try await api("projects/\(encodedProject)/merge_requests?state=opened&per_page=50"))
     }
@@ -264,10 +275,19 @@ enum CIParse {
 
   private struct GithubWorkflowRuns: Decodable {
     struct Run: Decodable {
+      let headSha: String
       let status: String
       let conclusion: String?
     }
     let workflowRuns: [Run]
+  }
+
+  /// Several workflows can run on one commit: the worst status wins.
+  static func githubRecentStatuses(_ data: Data) throws -> [String: CIStatus] {
+    try decode(GithubWorkflowRuns.self, data).workflowRuns.reduce(into: [:]) { result, run in
+      let status = CIStatus.github(status: run.status, conclusion: run.conclusion)
+      result[run.headSha] = max(result[run.headSha] ?? status, status)
+    }
   }
 
   /// Check runs in start order, rolled up with the workflow runs so a workflow between two jobs still counts as running.
@@ -287,33 +307,59 @@ enum CIParse {
   }
 
   private struct GithubPull: Decodable {
+    /// A check run (`status` + `conclusion`) or a legacy commit status (`state`), in GraphQL's upper case.
+    struct Check: Decodable {
+      let status: String?
+      let conclusion: String?
+      let state: String?
+
+      var ciStatus: CIStatus {
+        switch state {
+        case "SUCCESS": .success
+        case "FAILURE", "ERROR": .failed
+        case .some: .pending  // PENDING, EXPECTED
+        case nil: .github(status: status?.lowercased() ?? "", conclusion: conclusion?.lowercased())
+        }
+      }
+    }
     let number: Int
     let title: String
     let headRefName: String
     let headRefOid: String
     let url: URL?
     let isDraft: Bool
+    let statusCheckRollup: [Check]?
   }
 
   static func githubPulls(_ data: Data) throws -> [ChangeRequest] {
     // `gh --json` keeps GitHub's camelCase keys, which the snake_case strategy leaves untouched.
     try decode([GithubPull].self, data).map {
-      ChangeRequest(number: $0.number, title: $0.title, branch: $0.headRefName, sha: $0.headRefOid, url: $0.url, isDraft: $0.isDraft)
+      ChangeRequest(
+        number: $0.number, title: $0.title, branch: $0.headRefName, sha: $0.headRefOid, url: $0.url, isDraft: $0.isDraft,
+        status: $0.statusCheckRollup?.map(\.ciStatus).max())
     }
   }
 
   struct GitlabPipeline: Decodable {
     let id: Int
+    let sha: String
     let rawStatus: String
     let webUrl: URL?
     var status: CIStatus { .gitlab(rawStatus) }
     var url: URL? { webUrl }
 
-    enum CodingKeys: String, CodingKey { case id, rawStatus = "status", webUrl }
+    enum CodingKeys: String, CodingKey { case id, sha, rawStatus = "status", webUrl }
   }
 
   static func gitlabPipelines(_ data: Data) throws -> [GitlabPipeline] {
     try decode([GitlabPipeline].self, data)
+  }
+
+  /// Pipelines come newest first, so a commit's first one is its current state.
+  static func gitlabRecentStatuses(_ data: Data) throws -> [String: CIStatus] {
+    try gitlabPipelines(data).reduce(into: [:]) { result, pipeline in
+      if result[pipeline.sha] == nil { result[pipeline.sha] = pipeline.status }
+    }
   }
 
   private struct GitlabJob: Decodable {
@@ -346,7 +392,9 @@ enum CIParse {
 
   static func gitlabMerges(_ data: Data) throws -> [ChangeRequest] {
     try decode([GitlabMerge].self, data).map {
-      ChangeRequest(number: $0.iid, title: $0.title, branch: $0.sourceBranch, sha: $0.sha, url: $0.webUrl, isDraft: $0.draft ?? false)
+      ChangeRequest(
+        number: $0.iid, title: $0.title, branch: $0.sourceBranch, sha: $0.sha, url: $0.webUrl, isDraft: $0.draft ?? false,
+        status: nil)
     }
   }
 

@@ -45,21 +45,51 @@ import Testing
         {"id": 1, "name": "build", "status": "completed", "conclusion": "success", "html_url": null,
          "started_at": "2026-11-25T21:16:20Z", "completed_at": "2026-11-25T21:17:30Z", "app": {"slug": "github-actions"}}]}
       """
-    let workflows = #"{"total_count": 1, "workflow_runs": [{"status": "in_progress", "conclusion": null}]}"#
+    let workflows = #"{"total_count": 1, "workflow_runs": [{"head_sha": "abc", "status": "in_progress", "conclusion": null}]}"#
     let pipeline = try #require(try CIParse.githubChecks(Data(checks.utf8), workflows: Data(workflows.utf8)))
     #expect(pipeline.status == .running && pipeline.status.isActive)
 
     // Pushed seconds ago: the workflow is queued before any job exists.
-    let queued = #"{"total_count": 1, "workflow_runs": [{"status": "queued", "conclusion": null}]}"#
+    let queued = #"{"total_count": 1, "workflow_runs": [{"head_sha": "abc", "status": "queued", "conclusion": null}]}"#
     let empty = Data(#"{"total_count": 0, "check_runs": []}"#.utf8)
     #expect(try CIParse.githubChecks(empty, workflows: Data(queued.utf8))?.status == .pending)
   }
 
+  @Test func recentStatusesGiveOneBadgePerCommit() throws {
+    let runs = """
+      {"total_count": 3, "workflow_runs": [
+        {"head_sha": "a", "status": "completed", "conclusion": "success"},
+        {"head_sha": "a", "status": "completed", "conclusion": "failure"},
+        {"head_sha": "b", "status": "in_progress", "conclusion": null}]}
+      """
+    #expect(try CIParse.githubRecentStatuses(Data(runs.utf8)) == ["a": .failed, "b": .running])
+
+    // Newest first: commit "a" was rerun and now passes.
+    let pipelines = """
+      [{"id": 3, "sha": "a", "status": "success", "web_url": null},
+       {"id": 2, "sha": "b", "status": "pending", "web_url": null},
+       {"id": 1, "sha": "a", "status": "failed", "web_url": null}]
+      """
+    #expect(try CIParse.gitlabRecentStatuses(Data(pipelines.utf8)) == ["a": .success, "b": .pending])
+  }
+
   @Test func githubPulls() throws {
-    let json = #"[{"headRefName":"feat/x","headRefOid":"abc","isDraft":true,"number":7,"title":"Add x","url":"https://github.com/o/r/pull/7"}]"#
+    let json = """
+      [{"headRefName":"feat/x","headRefOid":"abc","isDraft":true,"number":7,"title":"Add x","url":"https://github.com/o/r/pull/7",
+        "statusCheckRollup":[
+          {"__typename":"CheckRun","status":"COMPLETED","conclusion":"SUCCESS","name":"lint"},
+          {"__typename":"CheckRun","status":"IN_PROGRESS","conclusion":"","name":"test"},
+          {"__typename":"StatusContext","state":"SUCCESS","context":"ci/legacy"}]},
+       {"headRefName":"feat/y","headRefOid":"def","isDraft":false,"number":8,"title":"Add y","url":null,"statusCheckRollup":[]}]
+      """
     #expect(
       try CIParse.githubPulls(Data(json.utf8))
-        == [ChangeRequest(number: 7, title: "Add x", branch: "feat/x", sha: "abc", url: URL(string: "https://github.com/o/r/pull/7"), isDraft: true)])
+        == [
+          ChangeRequest(
+            number: 7, title: "Add x", branch: "feat/x", sha: "abc", url: URL(string: "https://github.com/o/r/pull/7"), isDraft: true,
+            status: .running),
+          ChangeRequest(number: 8, title: "Add y", branch: "feat/y", sha: "def", url: nil, isDraft: false, status: nil),
+        ])
   }
 
   @Test func gitlabPipelinesJobsAndMerges() throws {

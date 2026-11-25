@@ -27,7 +27,7 @@ Short log of choices that are not obvious from the code.
 - Pipelines go through the `gh` / `glab` CLIs (`gh api …/check-runs`, `gh pr list`, `glab api projects/:id/pipelines…`): their login is reused, so the app stores no token. GitHub vs GitLab is decided by "github" / "gitlab" in the `origin` host.
 - The CLIs are looked up in `PATH` plus `/opt/homebrew/bin` and `/usr/local/bin`, since an app launched from Finder gets a minimal `PATH`.
 - GitHub status rolls up check runs and workflow runs: a job that `needs` another only becomes a check run once queued, while its workflow run stays in progress in between.
-- Tracked commits: HEAD, local branches with an upstream, open request heads, and the commit shown in the detail.
+- Badges cost one call: the 100 latest workflow runs (GitHub) or pipelines (GitLab), plus the check rollup that `gh pr list` returns per PR. Jobs are loaded only for the commit open in the detail pane, which shows a Checks section only when that commit had CI.
 - Polling: every 10 s while a pipeline is pending/running or for 2 min after refs move (the provider needs a few seconds to register a pushed pipeline), every 60 s otherwise, never while the app is in the background.
 - Job logs show the last 400 lines; on GitHub only failed steps when the job failed.
 

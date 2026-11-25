@@ -2,23 +2,25 @@ import AppKit
 import GitKit
 import Observation
 
-/// CI state of one repository: pipelines by commit and open pull/merge requests.
-/// Polls fast while a pipeline is pending or running (or just after refs moved), slowly otherwise, and not while the app is in the background.
+/// CI state of one repository: a status per recent commit for badges, open pull/merge requests, and the jobs of the
+/// commit open in the detail pane. Polls fast while something runs (or just after refs moved), slowly otherwise,
+/// and not while the app is in the background.
 @MainActor @Observable
 final class CIMonitor {
   let client: CIClient
+  private(set) var statuses: [String: CIStatus] = [:]
   private(set) var pipelines: [String: CIPipeline] = [:]
   private(set) var changeRequests: [ChangeRequest] = []
-  /// Why the last refresh failed (CLI not logged in, offline…). Shown quietly, never as a banner on every poll.
+  /// Why the last load failed (CLI not logged in, offline…). Shown quietly in the detail, never as a banner.
   private(set) var failure: String?
-  private var checked: Set<String> = []
+  /// The commit open in the detail pane: the only one whose jobs are loaded and kept live.
+  private var focus: String?
   private var pollTask: Task<Void, Never>?
 
   static let activeInterval: Duration = .seconds(10)
   static let idleInterval: Duration = .seconds(60)
   /// After a push the provider takes a few seconds to register the pipeline, so a first empty answer proves nothing.
   static let settleTime: Duration = .seconds(120)
-  static let maxTrackedCommits = 20
 
   init(client: CIClient) {
     self.client = client
@@ -40,22 +42,26 @@ final class CIMonitor {
   var requestNoun: String { client.provider.requestNoun }
   var numberPrefix: String { client.provider.numberPrefix }
 
-  func status(of sha: String) -> CIStatus? { pipelines[sha]?.status }
+  func status(of sha: String) -> CIStatus? {
+    pipelines[sha]?.status ?? statuses[sha] ?? changeRequests.first { $0.sha == sha }?.status
+  }
 
   func stop() { pollTask?.cancel() }
 
-  /// Reloads requests and the pipelines of `shas` plus every request head now, then keeps them live until the next refresh.
-  func refresh(_ shas: [String]) {
+  /// Loads everything now, then keeps it live until the next refresh.
+  func refresh() {
     pollTask?.cancel()
-    let tracked = Array(shas.prefix(Self.maxTrackedCommits))
     let fastUntil = ContinuousClock.now + Self.settleTime
     pollTask = Task {
       var lastLoad: ContinuousClock.Instant?
       while !Task.isCancelled {
-        let busy = ContinuousClock.now < fastUntil || pipelines.values.contains(where: \.status.isActive)
+        let busy =
+          ContinuousClock.now < fastUntil || statuses.values.contains(where: \.isActive)
+          || changeRequests.contains { $0.status?.isActive == true }
+          || focus.flatMap { pipelines[$0]?.status.isActive } == true
         let interval = busy ? Self.activeInterval : Self.idleInterval
         if NSApp.isActive, lastLoad.map({ ContinuousClock.now - $0 >= interval }) ?? true {
-          await load(tracked)
+          await load()
           lastLoad = .now
         }
         do { try await Task.sleep(for: Self.activeInterval) } catch { return }  // cancelled by a newer refresh or close
@@ -63,59 +69,47 @@ final class CIMonitor {
     }
   }
 
-  /// Loads one commit's pipeline once, for the commit shown in the detail pane.
-  func loadIfNeeded(_ sha: String) async {
-    guard !checked.contains(sha) else { return }
-    checked.insert(sha)
-    await loadPipelines([sha])
+  /// The detail pane opened `sha`: load its jobs now unless they're known and finished.
+  func show(_ sha: String) async {
+    focus = sha
+    if let known = pipelines[sha], !known.status.isActive { return }
+    await loadFocus()
   }
 
   func log(of job: CIJob) async throws -> String { try await client.log(of: job) }
 
-  func retry(_ job: CIJob, of sha: String) async {
+  func retry(_ job: CIJob) async {
     do {
       try await client.retry(job)
-      refresh([sha])
+      refresh()
     } catch {
       failure = error.localizedDescription
     }
   }
 
-  private func load(_ shas: [String]) async {
+  /// The three loads run side by side and each shows up as soon as it lands: the open commit first, usually.
+  private func load() async {
+    async let focus: Void = loadFocus()
+    async let requests: Void = loadRequests()
+    async let recent: Void = loadStatuses()
+    _ = await (focus, requests, recent)
+  }
+
+  private func loadRequests() async {
+    do { changeRequests = try await client.changeRequests() } catch { failure = error.localizedDescription }
+  }
+
+  private func loadStatuses() async {
+    do { statuses = try await client.recentStatuses() } catch { failure = error.localizedDescription }
+  }
+
+  private func loadFocus() async {
+    guard let sha = focus else { return }
     do {
-      changeRequests = try await client.changeRequests()
+      pipelines[sha] = try await client.pipeline(for: sha)
       failure = nil
     } catch {
       failure = error.localizedDescription
-      return
     }
-    // Known commits are reloaded too: a pipeline that was running may have finished.
-    let tracked = Set(shas + changeRequests.map(\.sha) + pipelines.filter { $0.value.status.isActive }.map(\.key))
-    await loadPipelines(Array(tracked))
-  }
-
-  private func loadPipelines(_ shas: [String]) async {
-    let client = client
-    let results = await withTaskGroup(of: (String, Result<CIPipeline?, Error>).self) { group in
-      for sha in shas {
-        group.addTask { (sha, await Result(catching: { try await client.pipeline(for: sha) })) }
-      }
-      var collected: [(String, Result<CIPipeline?, Error>)] = []
-      for await result in group { collected.append(result) }
-      return collected
-    }
-    for (sha, result) in results {
-      checked.insert(sha)
-      switch result {
-      case .success(let pipeline): pipelines[sha] = pipeline
-      case .failure(let error): failure = error.localizedDescription
-      }
-    }
-  }
-}
-
-extension Result where Failure == Error {
-  init(catching body: () async throws -> Success) async {
-    do { self = .success(try await body()) } catch { self = .failure(error) }
   }
 }

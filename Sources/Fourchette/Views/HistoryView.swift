@@ -168,7 +168,7 @@ struct CommitTable: NSViewRepresentable {
         /// Pipeline badges change without the list changing: redraw the visible rows only.
         private func observeCI() {
             withObservationTracking {
-                _ = repo.ci?.pipelines
+                _ = repo.ci?.statuses; _ = repo.ci?.pipelines; _ = repo.ci?.changeRequests
             } onChange: { [weak self] in
                 Task { @MainActor in self?.refreshVisibleRows(); self?.observeCI() }
             }
