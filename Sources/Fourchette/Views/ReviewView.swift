@@ -1,3 +1,4 @@
+import AppKit
 import GitKit
 import SwiftUI
 
@@ -57,15 +58,7 @@ private struct ReviewHeader: View {
                     Task { await review.commitFixes() }
                 }
             }
-            SettingsLink {
-                HStack(spacing: theme.s2) {
-                    VendorIcon(vendor: provider.vendor).frame(width: 12, height: 12)
-                    Text(ReviewSettings.model(for: provider).isEmpty ? provider.displayName : ReviewSettings.model(for: provider)).lineLimit(1)
-                }
-                .font(theme.small).foregroundStyle(theme.textTertiary)
-            }
-            .buttonStyle(.plain)
-            .help("\(provider.displayName) · change in Settings")
+            ModelMenu(provider: $provider).id(provider)
             if review.phase == .running {
                 TextButton(title: "Cancel") { review.cancel() }
             } else if review.phase != .idle {
@@ -74,6 +67,57 @@ private struct ReviewHeader: View {
         }
         .padding(.horizontal, theme.s4)
         .frame(height: 48)
+    }
+}
+
+/// The current provider and model; opens a menu of every model this Mac can review with, by provider.
+private struct ModelMenu: View {
+    @Environment(\.theme) private var theme
+    @Binding var provider: ReviewProvider
+    @AppStorage private var model: String
+    private let catalog = ReviewCatalog.shared
+
+    init(provider: Binding<ReviewProvider>) {
+        _provider = provider
+        _model = AppStorage(wrappedValue: provider.wrappedValue.defaultModel ?? "", ReviewSettings.modelKey(provider.wrappedValue))
+    }
+
+    var body: some View {
+        Menu {
+            ForEach(catalog.entries) { entry in
+                Section(entry.provider.displayName) {
+                    ForEach(entry.models, id: \.self) { name in
+                        Toggle(ReviewCatalog.label(name), isOn: Binding(
+                            get: { entry.provider == provider && name == model },
+                            set: { _ in choose(entry.provider, name) }))
+                    }
+                }
+            }
+            if catalog.entries.isEmpty {
+                Text(catalog.isLoading ? "Looking for providers…" : "No provider ready: set one up in Settings")
+            }
+            Divider()
+            SettingsLink { Text("Review Settings…") }
+        } label: {
+            HStack(spacing: theme.s2) {
+                VendorIcon(vendor: provider.vendor).frame(width: 12, height: 12)
+                Text(ReviewCatalog.label(model)).lineLimit(1)
+                Image(systemName: "chevron.down").font(.system(size: 8, weight: .semibold))
+            }
+            .font(theme.small).foregroundStyle(theme.textTertiary)
+        }
+        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+        .help("\(provider.displayName) · \(ReviewCatalog.label(model))")
+        .onAppear { catalog.refresh() }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            catalog.refresh()
+        }
+    }
+
+    private func choose(_ newProvider: ReviewProvider, _ newModel: String) {
+        UserDefaults.standard.set(newModel, forKey: ReviewSettings.modelKey(newProvider))
+        provider = newProvider
+        model = newModel
     }
 }
 

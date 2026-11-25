@@ -55,18 +55,11 @@ private struct ReviewSettingsSection: View {
             }
             if provider.cli != nil { CLIRow(provider: provider) }
 
-            HStack {
-                TextField("Model", text: $model, prompt: Text(modelPrompt))
-                    .onSubmit(saveModel)
-                    .onChange(of: model) { saveModel() }
-                Menu {
-                    ForEach(choices, id: \.self) { name in Button(name) { model = name } }
-                } label: {
-                    Image(systemName: "chevron.down")
-                }
-                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-                .disabled(choices.isEmpty)
+            Picker("Model", selection: $model) {
+                ForEach(choices, id: \.self) { name in Text(ReviewCatalog.label(name)).tag(name) }
             }
+            .disabled(choices.isEmpty)
+            .onChange(of: model) { saveModel() }
             if provider.needsKey {
                 SecureField("API key", text: $key, prompt: Text("Paste your \(provider.vendor.displayName) key"))
                     .onChange(of: key) { saveKey() }
@@ -83,11 +76,10 @@ private struct ReviewSettingsSection: View {
         .task(id: provider) { await load() }
     }
 
-    private var choices: [String] { provider.isLocal ? localModels : provider.suggestedModels }
-
-    private var modelPrompt: String {
-        if provider.allowsDefaultModel { return "Codex's default model" }
-        return provider.isLocal ? "Pick a model the server offers" : "Model name"
+    /// The provider's models, plus a saved one the list no longer has so the picker never shows a blank.
+    private var choices: [String] {
+        let listed = provider.isLocal ? localModels : provider.allowsDefaultModel ? [""] + provider.suggestedModels : provider.suggestedModels
+        return listed.contains(model) || (model.isEmpty && !provider.allowsDefaultModel) ? listed : listed + [model]
     }
 
     private func load() async {
@@ -116,13 +108,15 @@ private struct ReviewSettingsSection: View {
     }
 
     private func saveModel() {
-        UserDefaults.standard.set(model.trimmingCharacters(in: .whitespaces), forKey: ReviewSettings.modelKey(provider))
+        UserDefaults.standard.set(model, forKey: ReviewSettings.modelKey(provider))
+        ReviewCatalog.shared.refresh()
     }
 
     private func saveKey() {
         do {
             try Keychain.save(key.trimmingCharacters(in: .whitespacesAndNewlines), for: provider.rawValue)
             keyError = nil
+            ReviewCatalog.shared.refresh()
         } catch {
             keyError = error.localizedDescription
         }
