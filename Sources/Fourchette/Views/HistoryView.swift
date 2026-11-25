@@ -123,6 +123,7 @@ struct CommitTable: NSViewRepresentable {
             self.repo = repo
             super.init()
             observe()
+            observeCI()
             keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
                 guard let self else { return event }
                 // Local monitors run on the main thread; NSEvent just isn't marked Sendable.
@@ -161,6 +162,15 @@ struct CommitTable: NSViewRepresentable {
                 _ = repo.remoteNames
             } onChange: { [weak self] in
                 Task { @MainActor in self?.sync(); self?.observe() }
+            }
+        }
+
+        /// Pipeline badges change without the list changing: redraw the visible rows only.
+        private func observeCI() {
+            withObservationTracking {
+                _ = repo.ci?.pipelines
+            } onChange: { [weak self] in
+                Task { @MainActor in self?.refreshVisibleRows(); self?.observeCI() }
             }
         }
 
@@ -227,6 +237,7 @@ struct CommitTable: NSViewRepresentable {
             let graph = repo.searchResults == nil && row < repo.graph.count ? repo.graph[row] : nil
             return AnyView(CommitRow(commit: commit, graph: graph, graphWidth: repo.searchResults == nil ? repo.graphWidth : 0,
                                      decorations: commit.decorations(remotes: repo.remoteNames),
+                                     ci: repo.ci?.status(of: commit.sha),
                                      selected: commit.sha == repo.selectedSHA, columns: columns)
                 .environment(\.theme, theme))
         }
@@ -260,6 +271,7 @@ struct CommitRow: View {
     let graph: GraphRow?
     let graphWidth: Int
     let decorations: [Decoration]
+    var ci: CIStatus? = nil
     let selected: Bool
     let columns: Columns
     @State private var hovering = false
@@ -305,6 +317,10 @@ struct CommitRow: View {
                 Text(RelativeDate.short(commit.authorDate)).foregroundStyle(theme.textTertiary).lineLimit(1)
                     .frame(width: 88, alignment: .leading)
             }
+            Group {
+                if let ci { CIStatusIcon(status: ci) }
+            }
+            .frame(width: 14)
             Text(commit.shortSHA).font(theme.code).foregroundStyle(theme.textTertiary)
                 .frame(width: 64, alignment: .leading)
         }

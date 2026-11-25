@@ -48,53 +48,25 @@ public actor GitClient {
     public func run(_ args: [String], input: Data? = nil, allowExitCodes: Set<Int32> = [0]) async throws -> Data {
         guard FileManager.default.isExecutableFile(atPath: gitPath) else { throw GitError.gitNotFound(gitPath) }
         try Task.checkCancellation()
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: gitPath)
-        // -c core.quotepath=off: keep non-ASCII paths readable in diff headers.
-        process.arguments = ["-c", "core.quotepath=off", "-c", "color.ui=never"] + args
-        process.currentDirectoryURL = root
         var env = ProcessInfo.processInfo.environment
         env["LC_ALL"] = "C"
         env["GIT_TERMINAL_PROMPT"] = "0"
         env["GIT_OPTIONAL_LOCKS"] = "0"  // read commands must not fight with the user's own git for index.lock
         env["GIT_PAGER"] = "cat"
         env["GIT_EDITOR"] = "true"  // `merge --continue` and friends keep the prepared message instead of waiting on an editor
-        process.environment = env
-        let out = Pipe(), err = Pipe()
-        process.standardOutput = out
-        process.standardError = err
-        let stdin = input.map { _ in Pipe() }
-        process.standardInput = stdin ?? FileHandle.nullDevice
-
-        let result: (Data, Data, Int32) = try await withTaskCancellationHandler {
-            try await withCheckedThrowingContinuation { cont in
-                // Drain both pipes off-thread before waiting, otherwise large outputs fill the pipe buffer and deadlock.
-                DispatchQueue.global(qos: .userInitiated).async {
-                    do { try process.run() } catch { cont.resume(throwing: GitError.gitNotFound(self.gitPath)); return }
-                    if let stdin, let input {
-                        DispatchQueue.global().async {
-                            try? stdin.fileHandleForWriting.write(contentsOf: input)  // a failed write surfaces as git's own error
-                            try? stdin.fileHandleForWriting.close()
-                        }
-                    }
-                    nonisolated(unsafe) var stderr = Data()  // written once, read after group.wait()
-                    let group = DispatchGroup()
-                    group.enter()
-                    DispatchQueue.global().async { stderr = err.fileHandleForReading.readDataToEndOfFile(); group.leave() }
-                    let stdout = out.fileHandleForReading.readDataToEndOfFile()
-                    group.wait()
-                    process.waitUntilExit()
-                    cont.resume(returning: (stdout, stderr, process.terminationStatus))
-                }
-            }
-        } onCancel: {
-            if process.isRunning { process.terminate() }
+        let result: Subprocess.Result
+        do {
+            // -c core.quotepath=off: keep non-ASCII paths readable in diff headers.
+            result = try await Subprocess.run(
+                gitPath, ["-c", "core.quotepath=off", "-c", "color.ui=never"] + args, in: root, environment: env, input: input)
+        } catch is Subprocess.LaunchFailed {
+            throw GitError.gitNotFound(gitPath)
         }
         if Task.isCancelled { throw GitError.cancelled }
-        guard allowExitCodes.contains(result.2) else {
-            throw GitError.commandFailed(args: args, exitCode: result.2, stderr: String(decoding: result.1, as: UTF8.self))
+        guard allowExitCodes.contains(result.status) else {
+            throw GitError.commandFailed(args: args, exitCode: result.status, stderr: String(decoding: result.stderr, as: UTF8.self))
         }
-        return result.0
+        return result.stdout
     }
 
     public func string(_ args: [String], allowExitCodes: Set<Int32> = [0]) async throws -> String {

@@ -41,7 +41,10 @@ extension Repository {
     let before = operation
     var failure: String?
     do { try await op(client) } catch { failure = error.localizedDescription }
-    if await refreshRefs() { reloadHistory() }
+    if await refreshRefs() {
+      reloadHistory()
+      refreshCI()
+    }
     await refreshStatus()
     if let failure, !(before == nil && operation != nil) { error = failure }
     return failure == nil

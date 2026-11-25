@@ -24,7 +24,8 @@ struct CommitDetailView: View {
             ZStack {
                 if let d = repo.detail {
                     CommitDetailContent(detail: d, files: repo.files, selectedFile: $repo.selectedFile,
-                                        fileActions: FileAction.inspect(repo, revision: d.sha)) { repo.selectedSHA = $0 }
+                                        fileActions: FileAction.inspect(repo, revision: d.sha),
+                                        checks: repo.ci.map { ChecksView(monitor: $0, sha: d.sha) }) { repo.selectedSHA = $0 }
                         .id(d.sha)
                         .transition(.asymmetric(insertion: .opacity.combined(with: .offset(y: 4)), removal: .opacity))
                 }
@@ -50,6 +51,7 @@ struct CommitDetailContent: View {
     let files: [FileDiff]
     @Binding var selectedFile: String?
     var fileActions: [FileAction] = []
+    var checks: ChecksView? = nil
     let selectParent: (String) -> Void
 
     var body: some View {
@@ -57,6 +59,7 @@ struct CommitDetailContent: View {
             VStack(alignment: .leading, spacing: theme.s6) {
                 Message(detail: detail)
                 Metadata(detail: detail, selectParent: selectParent)
+                if let checks { checks }
                 FileTree(files: files.map(\.change),
                          stats: Dictionary(files.map { ($0.path, ($0.additions, $0.deletions)) }, uniquingKeysWith: { a, _ in a }),
                          selection: $selectedFile, actions: fileActions)

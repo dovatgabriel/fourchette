@@ -56,6 +56,8 @@ final class Repository: Identifiable {
   var prompt: Prompt?
   var confirmation: Confirmation?
   var inspectedFile: InspectedFile?
+  /// Pipelines and pull/merge requests, when the remote is on GitHub or GitLab and its CLI is installed.
+  private(set) var ci: CIMonitor?
 
   var error: String?
 
@@ -79,6 +81,8 @@ final class Repository: Identifiable {
     await repo.refreshStatus()
     repo.reloadHistory()
     await repo.startWatching()
+    repo.ci = await CIMonitor.make(for: repo.client)
+    repo.refreshCI()
     return repo
   }
 
@@ -87,6 +91,7 @@ final class Repository: Identifiable {
     detailTask?.cancel()
     searchTask?.cancel()
     changeTask?.cancel()
+    ci?.stop()
     watcher = nil
   }
 
@@ -135,8 +140,17 @@ final class Repository: Identifiable {
       $0.hasPrefix(gitDir) && !$0.hasSuffix(".lock") && !$0.contains("/objects/")
     }
     let inTree = paths.contains { !$0.hasPrefix(gitDir) }
-    if inGit, await refreshRefs() { reloadHistory() }
+    if inGit, await refreshRefs() {
+      reloadHistory()
+      refreshCI()
+    }
     if inGit || inTree { await refreshStatus() }
+  }
+
+  /// HEAD and every branch that has an upstream: the commits whose pipelines matter.
+  func refreshCI() {
+    let pushed = branches.filter { !$0.isRemote && $0.upstream != nil }.map(\.sha)
+    ci?.refresh(Array(Set([status.headSHA].compactMap { $0 } + pushed)))
   }
 
   // MARK: history

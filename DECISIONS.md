@@ -22,6 +22,13 @@ Short log of choices that are not obvious from the code.
 - Hunk and line staging builds a patch from the parsed hunk and feeds it to `git apply --cached` on stdin. Unselected lines of the side the patch applies to stay as context; the others are dropped. Selected lines move next to their partners so "a → A" picked out of "a b → A B" gives "A b". Only plain modifications get it: new, deleted and renamed files need headers a hunk patch lacks.
 - `branch -d` first; an unmerged branch asks a second time before `-D`.
 
+## CI
+- Pipelines go through the `gh` / `glab` CLIs (`gh api …/check-runs`, `gh pr list`, `glab api projects/:id/pipelines…`): their login is reused, so the app stores no token. GitHub vs GitLab is decided by "github" / "gitlab" in the `origin` host.
+- The CLIs are looked up in `PATH` plus `/opt/homebrew/bin` and `/usr/local/bin`, since an app launched from Finder gets a minimal `PATH`.
+- Tracked commits: HEAD, local branches with an upstream, open request heads, and the commit shown in the detail.
+- Polling: every 10 s while a pipeline is pending/running or for 2 min after refs move (the provider needs a few seconds to register a pushed pipeline), every 60 s otherwise, never while the app is in the background.
+- Job logs show the last 400 lines; on GitHub only failed steps when the job failed.
+
 ## Graph
 - Lanes never move sideways. A freed lane leaves a hole that the next branch reuses. Only edges touching a node are diagonal, so there are no confusing crossings.
 - The first parent always stays in the node's lane, so mainline history stays leftmost. Duplicate lanes converge when they reach the shared parent.

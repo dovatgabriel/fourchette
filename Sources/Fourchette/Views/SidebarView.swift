@@ -1,3 +1,4 @@
+import AppKit
 import GitKit
 import SwiftUI
 
@@ -14,6 +15,13 @@ struct SidebarView: View {
                                selected: repo.sidebar == .localChanges) { repo.sidebar = .localChanges }
                     SidebarRow(title: "All Commits", symbol: "list.bullet", selected: repo.sidebar == .allCommits) {
                         repo.sidebar = .allCommits
+                    }
+                }
+                if let ci = repo.ci, !ci.changeRequests.isEmpty {
+                    Section(title: ci.requestNoun) {
+                        ForEach(ci.changeRequests) { request in
+                            ChangeRequestRow(repo: repo, ci: ci, request: request)
+                        }
                     }
                 }
                 if !repo.branches.isEmpty {
@@ -117,8 +125,8 @@ private struct RefRow: View {
         let current = branch?.isHead == true
         let trailing = [branch.flatMap { $0.ahead > 0 ? "↑\($0.ahead)" : nil }, branch.flatMap { $0.behind > 0 ? "↓\($0.behind)" : nil }]
             .compactMap { $0 }.joined(separator: " ")
-        SidebarRow(title: title, trailing: trailing.isEmpty ? nil : trailing, indent: CGFloat(depth) * 14,
-                   emphasized: current, dot: current,
+        SidebarRow(title: title, trailing: trailing.isEmpty ? nil : trailing, ci: repo.ci?.status(of: sha),
+                   indent: CGFloat(depth) * 14, emphasized: current, dot: current,
                    selected: repo.sidebar == .ref(sha: sha, name: title)) {
             repo.sidebar = .ref(sha: sha, name: title)
             repo.selectedSHA = sha
@@ -129,6 +137,30 @@ private struct RefRow: View {
             } else if let tag {
                 MenuItems(items: RefMenus.tag(tag, repo: repo))
             }
+        }
+    }
+}
+
+/// An open pull/merge request. Its head commit gets selected when it's in the local history, otherwise it opens in the browser.
+private struct ChangeRequestRow: View {
+    let repo: Repository
+    let ci: CIMonitor
+    let request: ChangeRequest
+
+    var body: some View {
+        SidebarRow(title: "\(ci.numberPrefix)\(request.number) \(request.title)", symbol: request.isDraft ? "circle.dashed" : "arrow.triangle.pull",
+                   ci: ci.status(of: request.sha),
+                   selected: repo.sidebar == .ref(sha: request.sha, name: request.branch)) {
+            if repo.index(of: request.sha) != nil {
+                repo.sidebar = .ref(sha: request.sha, name: request.branch)
+                repo.selectedSHA = request.sha
+            } else if let url = request.url {
+                NSWorkspace.shared.open(url)
+            }
+        }
+        .help("\(request.branch)\(repo.index(of: request.sha) == nil ? " · not fetched, opens in the browser" : "")")
+        .contextMenu {
+            if let url = request.url { Button("Open in Browser") { NSWorkspace.shared.open(url) } }
         }
     }
 }
@@ -184,6 +216,7 @@ struct SidebarRow: View {
     var symbol: String? = nil
     var count: Int? = nil
     var trailing: String? = nil
+    var ci: CIStatus? = nil
     var indent: CGFloat = 0
     var emphasized = false
     var dot = false
@@ -208,6 +241,7 @@ struct SidebarRow: View {
                 Spacer(minLength: 0)
                 if let count, count > 0 { Text("\(count)").font(theme.small).foregroundStyle(theme.textTertiary) }
                 if let trailing { Text(trailing).font(theme.small).foregroundStyle(theme.textTertiary) }
+                if let ci { CIStatusIcon(status: ci) }
             }
             .padding(.leading, theme.s2 + indent)
             .padding(.trailing, theme.s2)

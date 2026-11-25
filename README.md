@@ -33,6 +33,7 @@
 - **Sync**: fetch, pull and push from the toolbar; a branch without upstream gets published and tracked. Ahead/behind counts on every branch.
 - **Branches, tags and stashes** from their context menus: check out, create, rename, delete, push tags, apply, pop and drop stashes.
 - **Merge, rebase, cherry-pick and revert** from a commit or branch context menu. Conflicts get their own list, with mark resolved, continue and abort.
+- **CI, live**: pipeline status on branches, commits and open pull/merge requests, jobs with durations, logs and retry in the commit detail. Uses the `gh` or `glab` CLI you're already logged into; nothing to configure.
 - **File history and blame**, following renames, from any file's context menu.
 - **Search** commits by message, author or hash.
 - **Tabs** for several repositories, recent repositories, drag a folder onto the window to open it.
