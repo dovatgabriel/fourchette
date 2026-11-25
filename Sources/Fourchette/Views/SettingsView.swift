@@ -17,6 +17,7 @@ struct SettingsView: View {
                 Text("Uses the gh (GitHub) or glab (GitLab) command-line tool you're logged into; no token is stored. Checks every 10 seconds while a pipeline runs, every minute otherwise, and not while Fourchette is in the background.")
                     .font(.callout).foregroundStyle(.secondary)
             }
+            AboutSection()
         }
         .formStyle(.grouped)
         .frame(width: Self.width)
@@ -258,5 +259,88 @@ struct VendorIcon: View {
         image.isTemplate = true
         cache[vendor] = image
         return image
+    }
+}
+
+/// The app, its developer and the people who contributed, as GitHub counts them.
+private struct AboutSection: View {
+    @State private var contributors: [Contributor]?
+    @State private var failure: String?
+
+    struct Contributor: Decodable, Identifiable {
+        var id: String { login }
+        let login: String
+        let contributions: Int
+        let htmlUrl: URL
+        let type: String
+    }
+
+    static let repository = "dovatgabriel/fourchette"
+    static let developer = (name: "Gabriel Dovat", login: "dovatgabriel")
+    static let iconSize: CGFloat = 40
+
+    var body: some View {
+        Section("About") {
+            HStack(spacing: 12) {
+                Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: Self.iconSize, height: Self.iconSize)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Fourchette").font(.headline)
+                    Text(version).font(.callout).foregroundStyle(.secondary)
+                }
+            }
+            LabeledContent("Developer") {
+                Link("\(Self.developer.name) · @\(Self.developer.login)", destination: URL(string: "https://github.com/\(Self.developer.login)")!)
+            }
+            LabeledContent("Source code") {
+                Link("github.com/\(Self.repository)", destination: URL(string: "https://github.com/\(Self.repository)")!)
+            }
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Contributors")
+                if let contributors {
+                    ForEach(contributors) { person in
+                        HStack(spacing: 8) {
+                            Avatar(name: person.login, email: person.login, size: 18)
+                            Link(person.login, destination: person.htmlUrl)
+                            Spacer(minLength: 0)
+                            Text(person.contributions == 1 ? "1 commit" : "\(person.contributions) commits")
+                                .font(.callout).foregroundStyle(.secondary)
+                        }
+                    }
+                } else if let failure {
+                    Text(failure).font(.callout).foregroundStyle(.secondary)
+                } else {
+                    ProgressView().controlSize(.small)
+                }
+            }
+        }
+        .task { await loadContributors() }
+    }
+
+    private var version: String {
+        let info = Bundle.main.infoDictionary
+        guard let short = info?["CFBundleShortVersionString"] as? String else { return "Development build" }
+        return "Version \(short)" + ((info?["CFBundleVersion"] as? String).map { " (\($0))" } ?? "")
+    }
+
+    /// Public GitHub API, no token: well within its anonymous rate limit for a Settings window.
+    private func loadContributors() async {
+        guard contributors == nil else { return }
+        do {
+            var request = URLRequest(url: URL(string: "https://api.github.com/repos/\(Self.repository)/contributors")!)
+            request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
+            let (data, response) = try await URLSession.shared.data(for: request)
+            guard (response as? HTTPURLResponse)?.statusCode == 200 else {
+                failure = "GitHub didn't list the contributors right now."
+                return
+            }
+            let decoder = JSONDecoder()
+            decoder.keyDecodingStrategy = .convertFromSnakeCase
+            contributors = try decoder.decode([Contributor].self, from: data).filter { $0.type == "User" }
+        } catch is CancellationError {
+        } catch let error as URLError where error.code == .cancelled {
+            // The view went away mid-request; the next appearance loads again.
+        } catch {
+            failure = "Couldn't reach GitHub to list the contributors."
+        }
     }
 }
