@@ -5,6 +5,7 @@ public enum GitError: Error, Equatable, LocalizedError {
     case notARepository(URL)
     case commandFailed(args: [String], exitCode: Int32, stderr: String)
     case parse(String)
+    case invalidName(String)
     case cancelled
 
     public var errorDescription: String? {
@@ -14,6 +15,7 @@ public enum GitError: Error, Equatable, LocalizedError {
         case .commandFailed(let args, let code, let err):
             "git \(args.first ?? "") failed (\(code)): \(err.trimmingCharacters(in: .whitespacesAndNewlines))"
         case .parse(let what): "Unreadable git output: \(what)"
+        case .invalidName(let name): "“\(name)” isn't a valid name"
         case .cancelled: "Cancelled"
         }
     }
@@ -42,8 +44,8 @@ public actor GitClient {
 
     // MARK: execution
 
-    /// Runs git and returns stdout. Task cancellation terminates the process.
-    public func run(_ args: [String], allowExitCodes: Set<Int32> = [0]) async throws -> Data {
+    /// Runs git and returns stdout. `input` is written to stdin. Task cancellation terminates the process.
+    public func run(_ args: [String], input: Data? = nil, allowExitCodes: Set<Int32> = [0]) async throws -> Data {
         guard FileManager.default.isExecutableFile(atPath: gitPath) else { throw GitError.gitNotFound(gitPath) }
         try Task.checkCancellation()
         let process = Process()
@@ -56,17 +58,25 @@ public actor GitClient {
         env["GIT_TERMINAL_PROMPT"] = "0"
         env["GIT_OPTIONAL_LOCKS"] = "0"  // read commands must not fight with the user's own git for index.lock
         env["GIT_PAGER"] = "cat"
+        env["GIT_EDITOR"] = "true"  // `merge --continue` and friends keep the prepared message instead of waiting on an editor
         process.environment = env
         let out = Pipe(), err = Pipe()
         process.standardOutput = out
         process.standardError = err
-        process.standardInput = FileHandle.nullDevice
+        let stdin = input.map { _ in Pipe() }
+        process.standardInput = stdin ?? FileHandle.nullDevice
 
         let result: (Data, Data, Int32) = try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { cont in
                 // Drain both pipes off-thread before waiting, otherwise large outputs fill the pipe buffer and deadlock.
                 DispatchQueue.global(qos: .userInitiated).async {
                     do { try process.run() } catch { cont.resume(throwing: GitError.gitNotFound(self.gitPath)); return }
+                    if let stdin, let input {
+                        DispatchQueue.global().async {
+                            try? stdin.fileHandleForWriting.write(contentsOf: input)  // a failed write surfaces as git's own error
+                            try? stdin.fileHandleForWriting.close()
+                        }
+                    }
                     nonisolated(unsafe) var stderr = Data()  // written once, read after group.wait()
                     let group = DispatchGroup()
                     group.enter()
