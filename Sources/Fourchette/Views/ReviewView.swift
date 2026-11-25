@@ -150,7 +150,7 @@ private struct Summary: View {
                 }
             }
             if let summary = review.result?.summary, !summary.isEmpty {
-                Text(summary).foregroundStyle(theme.textSecondary).textSelection(.enabled)
+                Text(ReviewText.styled(summary, theme: theme)).foregroundStyle(theme.textSecondary).lineSpacing(3).textSelection(.enabled)
             }
         }
     }
@@ -219,24 +219,30 @@ struct NitCard: View {
     static let maxWidth: CGFloat = 720
 
     var body: some View {
-        VStack(alignment: .leading, spacing: theme.s2) {
+        VStack(alignment: .leading, spacing: theme.s3) {
             HStack(spacing: theme.s2) {
                 SeverityBadge(severity: comment.severity)
-                Text(comment.title.isEmpty ? comment.category : comment.title).foregroundStyle(theme.textPrimary).lineLimit(2)
+                Text(comment.title.isEmpty ? comment.category : comment.title)
+                    .fontWeight(.semibold).foregroundStyle(theme.textPrimary).lineLimit(2)
                 Spacer(minLength: theme.s2)
                 Text(comment.isFileLevel ? "whole file" : comment.startLine == comment.endLine ? "line \(comment.startLine)" : "lines \(comment.startLine)–\(comment.endLine)")
                     .font(theme.small).foregroundStyle(theme.textTertiary)
-                InlineIconButton(symbol: "xmark", label: "Dismiss") { review.dismiss(comment) }
+                CardAction(symbol: "xmark", label: "Dismiss", color: theme.diffRemovedText) { review.dismiss(comment) }
                 if comment.canApply {
-                    InlineIconButton(symbol: "checkmark", label: "Apply Suggestion") { review.apply(comment) }
+                    CardAction(symbol: "checkmark", label: "Apply Suggestion", color: theme.diffAddedText) { review.apply(comment) }
                 }
             }
-            Text(comment.message).foregroundStyle(theme.textSecondary).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+            Text(ReviewText.styled(comment.message, theme: theme))
+                .foregroundStyle(theme.textSecondary).lineSpacing(4)
+                .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
             if let suggestion = comment.suggestion {
-                SuggestionPreview(original: comment.originalSnippet, suggestion: suggestion, path: comment.filePath)
+                VStack(alignment: .leading, spacing: theme.s1) {
+                    Text("Suggested change").font(theme.small).foregroundStyle(theme.textTertiary)
+                    SuggestionPreview(original: comment.originalSnippet, suggestion: suggestion, path: comment.filePath)
+                }
             }
         }
-        .padding(theme.s3)
+        .padding(theme.s4)
         .padding(.leading, theme.s1)
         .frame(maxWidth: Self.maxWidth, alignment: .leading)
         .background(theme.surfaceRaised, in: RoundedRectangle(cornerRadius: theme.radius))
@@ -244,9 +250,50 @@ struct NitCard: View {
             RoundedRectangle(cornerRadius: theme.radius).strokeBorder(theme.fill, lineWidth: 1)
         }
         .overlay(alignment: .leading) {
-            RoundedRectangle(cornerRadius: 1).fill(SeverityBadge.color(comment.severity, theme)).frame(width: 3).padding(.vertical, theme.s2)
+            RoundedRectangle(cornerRadius: 1).fill(SeverityBadge.color(comment.severity, theme)).frame(width: 3).padding(.vertical, theme.s3)
         }
         .shadow(color: .black.opacity(0.18), radius: 6, y: 2)
+    }
+}
+
+/// A tinted icon button: red to throw away, green to accept.
+private struct CardAction: View {
+    @Environment(\.theme) private var theme
+    let symbol: String
+    let label: String
+    let color: Color
+    let action: () -> Void
+    @State private var hovering = false
+
+    static let size: CGFloat = 24
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: theme.iconSize, weight: .semibold))
+                .foregroundStyle(color)
+                .frame(width: Self.size, height: Self.size)
+                .background(color.opacity(hovering ? 0.28 : 0.14), in: RoundedRectangle(cornerRadius: theme.radiusSmall))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .animation(theme.quick, value: hovering)
+        .help(label)
+        .accessibilityLabel(label)
+    }
+}
+
+/// Model prose with its `code spans` set apart, instead of raw backticks.
+enum ReviewText {
+    static func styled(_ text: String, theme: Theme) -> AttributedString {
+        let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
+        guard var styled = try? AttributedString(markdown: text, options: options) else { return AttributedString(text) }
+        for run in styled.runs where run.inlinePresentationIntent?.contains(.code) == true {
+            styled[run.range].foregroundColor = theme.textPrimary
+            styled[run.range].backgroundColor = theme.fill
+        }
+        return styled
     }
 }
 
