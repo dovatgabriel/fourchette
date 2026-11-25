@@ -81,8 +81,6 @@ final class Repository: Identifiable {
     await repo.refreshStatus()
     repo.reloadHistory()
     await repo.startWatching()
-    repo.ci = await CIMonitor.make(for: repo.client)
-    repo.refreshCI()
     return repo
   }
 
@@ -145,6 +143,18 @@ final class Repository: Identifiable {
       refreshCI()
     }
     if inGit || inTree { await refreshStatus() }
+  }
+
+  /// Starts or stops following CI. Opt-in: it runs gh/glab in the background and spends the user's API quota.
+  func setCIEnabled(_ enabled: Bool) async {
+    guard enabled else {
+      ci?.stop()
+      ci = nil
+      return
+    }
+    guard ci == nil, let monitor = await CIMonitor.make(for: client), ci == nil else { return }
+    ci = monitor
+    refreshCI()
   }
 
   /// HEAD and every branch that has an upstream: the commits whose pipelines matter.

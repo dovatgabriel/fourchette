@@ -23,6 +23,7 @@ Short log of choices that are not obvious from the code.
 - `branch -d` first; an unmerged branch asks a second time before `-D`.
 
 ## CI
+- Off by default, enabled in Settings: it spawns `gh` / `glab` in the background and spends the user's API quota. Toggling applies to every open tab.
 - Pipelines go through the `gh` / `glab` CLIs (`gh api …/check-runs`, `gh pr list`, `glab api projects/:id/pipelines…`): their login is reused, so the app stores no token. GitHub vs GitLab is decided by "github" / "gitlab" in the `origin` host.
 - The CLIs are looked up in `PATH` plus `/opt/homebrew/bin` and `/usr/local/bin`, since an app launched from Finder gets a minimal `PATH`.
 - GitHub status rolls up check runs and workflow runs: a job that `needs` another only becomes a check run once queued, while its workflow run stays in progress in between.

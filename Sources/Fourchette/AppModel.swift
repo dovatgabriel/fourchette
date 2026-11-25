@@ -9,7 +9,15 @@ final class AppModel {
   var selectedTab: Repository.ID?
   private(set) var recents: [URL] = []
   var error: String?
+  /// Pipelines and pull/merge requests, applied to every open tab when toggled in Settings.
+  var ciEnabled = UserDefaults.standard.bool(forKey: AppModel.ciKey) {
+    didSet {
+      UserDefaults.standard.set(ciEnabled, forKey: Self.ciKey)
+      for repo in tabs { Task { await repo.setCIEnabled(ciEnabled) } }
+    }
+  }
 
+  private static let ciKey = "ciEnabled"
   private let recentsKey = "recentRepositories"
   private let openKey = "openRepositories"
 
@@ -48,6 +56,7 @@ final class AppModel {
       tabs.append(repo)
       selectedTab = repo.id
       remember(repo.root)
+      await repo.setCIEnabled(ciEnabled)
     } catch {
       self.error = error.localizedDescription
     }
