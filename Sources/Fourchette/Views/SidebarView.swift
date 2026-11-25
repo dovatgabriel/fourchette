@@ -142,12 +142,19 @@ private struct Section<Content: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             Button { withAnimation(theme.quick) { expanded.toggle() } } label: {
-                Text(title).font(theme.small).foregroundStyle(theme.textTertiary)
-                    .padding(.horizontal, theme.s2).padding(.bottom, theme.s1)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .contentShape(Rectangle())
+                HStack(spacing: theme.s1) {
+                    Text(title)
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: theme.iconSize - 3, weight: .semibold))
+                        .rotationEffect(.degrees(expanded ? 90 : 0))
+                }
+                .font(theme.small).foregroundStyle(theme.textTertiary)
+                .padding(.horizontal, theme.s2).padding(.bottom, theme.s1)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .accessibilityLabel("\(title), \(expanded ? "expanded" : "collapsed")")
             if expanded { content }
         }
     }
