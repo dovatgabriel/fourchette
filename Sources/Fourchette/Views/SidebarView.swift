@@ -144,6 +144,7 @@ private struct Section<Content: View>: View {
             Button { withAnimation(theme.quick) { expanded.toggle() } } label: {
                 HStack(spacing: theme.s1) {
                     Text(title)
+                    Spacer(minLength: 0)
                     Image(systemName: "chevron.right")
                         .font(.system(size: theme.iconSize - 3, weight: .semibold))
                         .rotationEffect(.degrees(expanded ? 90 : 0))
