@@ -29,7 +29,11 @@
 
 - **Commit graph** with calm, desaturated lanes, hollow merge nodes and branch/tag badges. Stays fluid on 50,000+ commits (paged loading, virtualized rows).
 - **Commit detail**: message, metadata, compact file tree, unified or side-by-side diff with light syntax tinting. Opens in its own window with <kbd>⇧</kbd><kbd>⌘</kbd><kbd>M</kbd>.
-- **Local changes**: stage, unstage and discard files (discard always asks first).
+- **Local changes**: stage, unstage and discard files (discard always asks first), or stage single hunks and lines straight from the diff. Commit and amend from the same view.
+- **Sync**: fetch, pull and push from the toolbar; a branch without upstream gets published and tracked. Ahead/behind counts on every branch.
+- **Branches, tags and stashes** from their context menus: check out, create, rename, delete, push tags, apply, pop and drop stashes.
+- **Merge, rebase, cherry-pick and revert** from a commit or branch context menu. Conflicts get their own list, with mark resolved, continue and abort.
+- **File history and blame**, following renames, from any file's context menu.
 - **Search** commits by message, author or hash.
 - **Tabs** for several repositories, recent repositories, drag a folder onto the window to open it.
 - **Live refresh**: the app follows changes on disk through FSEvents.
@@ -54,6 +58,7 @@ The app is signed with a Developer ID and notarized by Apple, so it opens withou
 | <kbd>⌘</kbd><kbd>O</kbd> | Open repository |
 | <kbd>⌘</kbd><kbd>W</kbd> | Close tab |
 | <kbd>⌘</kbd><kbd>F</kbd> | Filter commits |
+| <kbd>⌘</kbd><kbd>↩</kbd> | Commit (in Local Changes) |
 | <kbd>↑</kbd> <kbd>↓</kbd> | Previous / next commit |
 | <kbd>⌘</kbd><kbd>B</kbd> | Show / hide commit detail |
 | <kbd>⇧</kbd><kbd>⌘</kbd><kbd>M</kbd> | Open commit in a new window |

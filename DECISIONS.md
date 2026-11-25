@@ -16,6 +16,11 @@ Short log of choices that are not obvious from the code.
 - Commit diffs use `--diff-merges=first-parent`: a merge shows what it brought into the branch, as Fork does.
 - Diff text is split on raw LF bytes, so CRLF lines keep their `\r` (Swift treats `\r\n` as one Character).
 - Cancelling the Swift task terminates the git process.
+- `GIT_EDITOR=true` on every call: `merge --continue`, `rebase --continue`… keep git's prepared message instead of waiting on an editor that can't open.
+- `pull` runs bare, so the user's `pull.rebase` / `pull.ff` config decides; git's own message explains divergent branches.
+- A write that leaves a merge, rebase, cherry-pick or revert half done isn't shown as an error: the Local Changes banner takes over (conflict list, continue, abort). In-progress state comes from marker files in the git dir (`MERGE_HEAD`, `rebase-merge`…).
+- Hunk and line staging builds a patch from the parsed hunk and feeds it to `git apply --cached` on stdin. Unselected lines of the side the patch applies to stay as context; the others are dropped. Selected lines move next to their partners so "a → A" picked out of "a b → A B" gives "A b". Only plain modifications get it: new, deleted and renamed files need headers a hunk patch lacks.
+- `branch -d` first; an unmerged branch asks a second time before `-D`.
 
 ## Graph
 - Lanes never move sideways. A freed lane leaves a hole that the next branch reuses. Only edges touching a node are diagonal, so there are no confusing crossings.

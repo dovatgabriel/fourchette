@@ -47,6 +47,15 @@ final class Repository: Identifiable {
   // local changes
   var selectedChange: (path: String, staged: Bool)? { didSet { loadChangeDiff() } }
   private(set) var changeDiff: FileDiff?
+  private(set) var operation: PendingOperation?
+  var commitMessage = ""
+  var amend = false { didSet { if amend && !oldValue { prefillAmendMessage() } } }
+
+  /// What a fetch, pull or push is doing right now ("Pushing"…), nil when idle.
+  var syncing: String?
+  var prompt: Prompt?
+  var confirmation: Confirmation?
+  var inspectedFile: InspectedFile?
 
   var error: String?
 
@@ -107,7 +116,10 @@ final class Repository: Identifiable {
   }
 
   func refreshStatus() async {
-    do { status = try await client.status() } catch { self.error = error.localizedDescription }
+    do {
+      status = try await client.status()
+      operation = try await client.pendingOperation()
+    } catch { self.error = error.localizedDescription }
     if let c = selectedChange { selectedChange = c }  // reload the shown diff
   }
 
@@ -238,7 +250,9 @@ final class Repository: Identifiable {
       changeDiff = nil
       return
     }
-    let untracked = status.entries.first { $0.path == c.path }?.unstaged == .untracked && !c.staged
+    // Conflicted files show whole, markers included: their combined diff isn't a plain patch.
+    let unstaged = status.entries.first { $0.path == c.path }?.unstaged
+    let untracked = (unstaged == .untracked || unstaged == .unmerged) && !c.staged
     changeTask = Task {
       do {
         let d =

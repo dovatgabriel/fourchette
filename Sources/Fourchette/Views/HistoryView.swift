@@ -77,6 +77,8 @@ struct CommitTable: NSViewRepresentable {
         table.target = context.coordinator
         table.action = #selector(Coordinator.rowClicked)
         table.setAccessibilityLabel("Commits")
+        table.menu = NSMenu()
+        table.menu?.delegate = context.coordinator
 
         let scroll = NSScrollView()
         scroll.documentView = table
@@ -104,7 +106,7 @@ struct CommitTable: NSViewRepresentable {
     }
 
     @MainActor
-    final class Coordinator: NSObject, NSTableViewDataSource, NSTableViewDelegate {
+    final class Coordinator: NSObject, NSTableViewDataSource, NSTableViewDelegate, NSMenuDelegate {
         let repo: Repository
         var theme = Theme()
         var columns = CommitRow.Columns(width: 800)
@@ -238,6 +240,11 @@ struct CommitTable: NSViewRepresentable {
         @objc func rowClicked() {
             guard let table, table.clickedRow >= 0 else { return }
             UserDefaults.standard.set(true, forKey: "detailVisible")
+        }
+
+        func menuNeedsUpdate(_ menu: NSMenu) {
+            guard let row = table?.clickedRow, row >= 0, row < items.count else { return menu.removeAllItems() }
+            ActionMenuItem.fill(menu, with: RefMenus.commit(items[row], repo: repo))
         }
 
         func tableViewSelectionDidChange(_ notification: Notification) {

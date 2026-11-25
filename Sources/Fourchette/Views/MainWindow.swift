@@ -65,11 +65,14 @@ private struct TopBar: View {
                     detailVisible.toggle()
                 }
                 HStack(spacing: theme.s1) {
-                    // Network actions arrive in phase 2.
-                    IconButton(symbol: "arrow.clockwise", label: "Fetch") {}.disabled(true)
-                    IconButton(symbol: "arrow.down.to.line", label: "Pull") {}.disabled(true)
-                    IconButton(symbol: "arrow.up.to.line", label: "Push") {}.disabled(true)
+                    if let syncing = repo.syncing {
+                        ProgressView().controlSize(.small).help("\(syncing)…")
+                    }
+                    IconButton(symbol: "arrow.clockwise", label: "Fetch") { Task { await repo.fetch() } }
+                    IconButton(symbol: "arrow.down.to.line", label: "Pull") { Task { await repo.pull() } }
+                    IconButton(symbol: "arrow.up.to.line", label: "Push") { Task { await repo.push() } }
                 }
+                .disabled(repo.syncing != nil)
             }
         }
         .padding(.leading, 80)  // traffic lights

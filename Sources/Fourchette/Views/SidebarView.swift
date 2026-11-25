@@ -37,7 +37,7 @@ struct SidebarView: View {
                 if !repo.tags.isEmpty {
                     Section(title: "Tags") {
                         ForEach(repo.tags.reversed()) { tag in
-                            RefRow(repo: repo, title: tag.name, sha: tag.sha, depth: 0)
+                            RefRow(repo: repo, title: tag.name, sha: tag.sha, depth: 0, tag: tag)
                         }
                     }
                 }
@@ -50,6 +50,7 @@ struct SidebarView: View {
                                 repo.sidebar = .stash(stash)
                                 repo.selectedSHA = stash.sha
                             }
+                            .contextMenu { MenuItems(items: RefMenus.stash(stash, repo: repo)) }
                         }
                     }
                 }
@@ -110,6 +111,7 @@ private struct RefRow: View {
     let sha: String
     let depth: Int
     var branch: Branch? = nil
+    var tag: Tag? = nil
 
     var body: some View {
         let current = branch?.isHead == true
@@ -120,6 +122,13 @@ private struct RefRow: View {
                    selected: repo.sidebar == .ref(sha: sha, name: title)) {
             repo.sidebar = .ref(sha: sha, name: title)
             repo.selectedSHA = sha
+        }
+        .contextMenu {
+            if let branch {
+                MenuItems(items: RefMenus.branch(branch, repo: repo))
+            } else if let tag {
+                MenuItems(items: RefMenus.tag(tag, repo: repo))
+            }
         }
     }
 }

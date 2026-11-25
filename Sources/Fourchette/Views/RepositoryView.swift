@@ -47,6 +47,14 @@ struct RepositoryView: View {
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { totalWidth = $0 }
         .animation(theme.appear, value: detailVisible)
+        .sheet(item: $repo.prompt) { PromptSheet(prompt: $0) }
+        .sheet(item: $repo.inspectedFile) { FileInspectorView(repo: repo, file: $0) }
+        .confirmationDialog(repo.confirmation?.title ?? "", isPresented: Binding(
+            get: { repo.confirmation != nil }, set: { if !$0 { repo.confirmation = nil } }), presenting: repo.confirmation
+        ) { c in
+            Button(c.confirm, role: .destructive) { Task { await c.run() } }
+            Button("Cancel", role: .cancel) {}
+        } message: { Text($0.message) }
         .background {
             Button("Toggle Sidebar") { withAnimation(theme.appear) { sidebarVisible.toggle() } }
                 .keyboardShortcut("s", modifiers: [.command, .control])
