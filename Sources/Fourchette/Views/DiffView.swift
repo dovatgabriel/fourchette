@@ -137,7 +137,8 @@ private struct UnifiedLine: View {
     .font(theme.code)
     .frame(height: theme.codeLineHeight)
     .frame(maxWidth: .infinity, alignment: .leading)
-    .background(background)
+    // An explicit Rectangle: a bare color takes the container's rounded shape, which splits a run of lines into pills.
+    .background(background, in: Rectangle())
     .overlay(alignment: .leading) {
       if picked { Rectangle().fill(theme.accent).frame(width: 3) }
     }
@@ -229,7 +230,7 @@ private struct SplitLine: View {
     .frame(width: sideWidth, alignment: .leading)
     .clipped()
     .background(
-      line?.kind == .added ? theme.diffAdded : line?.kind == .removed ? theme.diffRemoved : .clear)
+      line?.kind == .added ? theme.diffAdded : line?.kind == .removed ? theme.diffRemoved : .clear, in: Rectangle())
   }
 }
 

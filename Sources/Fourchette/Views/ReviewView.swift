@@ -313,7 +313,6 @@ private struct SuggestionPreview: View {
             }
         }
         .font(theme.codeSmall)
-        .clipShape(RoundedRectangle(cornerRadius: theme.radiusSmall))
     }
 
     private func lines(_ s: String) -> [String] {
@@ -330,7 +329,7 @@ private struct SuggestionPreview: View {
         }
         .padding(.horizontal, theme.s2)
         .frame(minHeight: theme.codeLineHeight)
-        .background(background)
+        .background(background, in: Rectangle())
     }
 }
 
