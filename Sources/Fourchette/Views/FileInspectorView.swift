@@ -55,9 +55,9 @@ struct FileInspectorView: View {
         failure = nil
         do {
             if file.showsBlame, blame == nil {
-                blame = try await repo.client.blame(file.path, at: file.revision)
+                blame = try await repo.blame(file.path, at: file.revision)
             } else if !file.showsBlame, history == nil {
-                history = try await repo.client.fileHistory(file.path)
+                history = try await repo.fileHistory(file.path)
             }
         } catch {
             failure = error.localizedDescription

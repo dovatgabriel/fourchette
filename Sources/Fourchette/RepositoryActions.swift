@@ -249,6 +249,16 @@ extension Repository {
     }
   }
 
+  // MARK: file history and blame
+
+  func fileHistory(_ path: String) async throws -> [Commit] {
+    try await client.fileHistory(path)
+  }
+
+  func blame(_ path: String, at revision: String?) async throws -> [BlameLine] {
+    try await client.blame(path, at: revision)
+  }
+
   // MARK: partial staging
 
   /// Stages (or unstages) one hunk, or just `lines` of it.
