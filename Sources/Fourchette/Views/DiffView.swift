@@ -12,6 +12,8 @@ struct DiffView: View {
   @Environment(\.theme) private var theme
   let file: FileDiff
   var hunkAction: HunkAction? = nil
+  /// Extra content under a line of the new version, e.g. review comments.
+  var accessory: ((DiffLine) -> AnyView?)? = nil
   @AppStorage("diffSplit") private var split = false
   @State private var expanded = false
   /// Lines picked for partial staging, by hunk. Clicking a changed line in the unified view toggles it.
@@ -55,6 +57,7 @@ struct DiffView: View {
               if split {
                 ForEach(Array(SplitRow.pair(hunk.lines).enumerated()), id: \.offset) { _, row in
                   SplitLine(row: row, path: file.path, sideWidth: max(320, viewport / 2))
+                  if let line = row.right, let extra = accessory?(line) { extra.frame(maxWidth: viewport, alignment: .leading) }
                 }
               } else {
                 ForEach(Array(hunk.lines.enumerated()), id: \.offset) { i, line in
@@ -63,6 +66,7 @@ struct DiffView: View {
                       guard hunkAction != nil, line.kind == .added || line.kind == .removed else { return }
                       picked[h, default: []].formSymmetricDifference([i])
                     }
+                  if let extra = accessory?(line) { extra.frame(maxWidth: viewport, alignment: .leading) }
                 }
               }
             }

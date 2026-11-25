@@ -31,6 +31,13 @@ Short log of choices that are not obvious from the code.
 - Polling: every 10 s while a pipeline is pending/running or for 2 min after refs move (the provider needs a few seconds to register a pushed pipeline), every 60 s otherwise, never while the app is in the background.
 - Job logs show the last 400 lines; on GitHub only failed steps when the job failed.
 
+## Code review
+- Ported from Nitpick's review: the branch is diffed from its merge-base with the base to the working tree (untracked files left out), lockfiles / secrets / generated / vendored files are filtered out, and the prompt numbers every line with its new-file number.
+- Runs `claude -p` so the user's Claude login is used and no key is stored. Isolated from the user's own Claude setup: `--setting-sources ""` (no hooks, plugins or CLAUDE.md), `--strict-mcp-config`, `--system-prompt` replaced, tools limited to Read/Grep/Glob with Read deny rules on secret files, no saved session. `--bare` is not an option: it never reads the claude.ai login.
+- The answer comes back as `structured_output` validated against a JSON schema (`--json-schema`), so there is no lenient JSON scraping.
+- Each comment carries a verbatim copy of its lines; it is re-anchored on that copy, falls back to a whole-file comment when it can't be found, and Apply refuses rather than guess. After an apply, the file's other comments are re-anchored on the new content.
+- Reviews live in memory only; a new review replaces the previous one.
+
 ## Graph
 - Lanes never move sideways. A freed lane leaves a hole that the next branch reuses. Only edges touching a node are diagonal, so there are no confusing crossings.
 - The first parent always stays in the node's lane, so mainline history stays leftmost. Duplicate lanes converge when they reach the shared parent.

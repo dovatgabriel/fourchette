@@ -1,0 +1,309 @@
+import GitKit
+import SwiftUI
+
+/// Claude's review of the current branch: run it, read the comments in place in each file's diff, apply or dismiss them.
+struct ReviewView: View {
+    @Environment(\.theme) private var theme
+    @Bindable var repo: Repository
+
+    var body: some View {
+        let review = repo.review
+        VStack(spacing: 0) {
+            ReviewHeader(repo: repo, review: review)
+            Group {
+                switch review.phase {
+                case .idle:
+                    Placeholder(text: "Claude reviews this branch's changes against \(review.base ?? "the base branch"): committed and uncommitted work, untracked files left out. The diff goes to Anthropic through your Claude Code login.") {
+                        TextButton(title: "Review Branch") { review.run() }
+                    }
+                case .running:
+                    Running(review: review)
+                case .failed(let message):
+                    Placeholder(text: message) { TextButton(title: "Retry") { review.run() } }
+                case .done:
+                    if review.files.isEmpty {
+                        Placeholder(text: "Nothing to review: no changes against \(review.base ?? "the base").") {}
+                    } else {
+                        Results(review: review)
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .task { await review.prepare() }
+    }
+}
+
+private struct ReviewHeader: View {
+    @Environment(\.theme) private var theme
+    let repo: Repository
+    @Bindable var review: ReviewModel
+
+    var body: some View {
+        HStack(spacing: theme.s3) {
+            Text(repo.status.branch ?? "HEAD").foregroundStyle(theme.accent)
+            Text("against").foregroundStyle(theme.textTertiary)
+            Menu(review.base ?? "Base") {
+                ForEach(repo.branches.filter { !$0.isHead } + repo.remotes.flatMap(\.branches)) { branch in
+                    Button(branch.name) { review.base = branch.name }
+                }
+            }
+            .menuStyle(.borderlessButton).fixedSize()
+            .disabled(review.phase == .running)
+            Spacer(minLength: 0)
+            if !review.appliedPaths.isEmpty {
+                TextButton(title: review.appliedTitles.count == 1 ? "Commit 1 Fix…" : "Commit \(review.appliedTitles.count) Fixes…") {
+                    Task { await review.commitFixes() }
+                }
+            }
+            if review.phase == .running {
+                TextButton(title: "Cancel") { review.cancel() }
+            } else if review.phase != .idle {
+                TextButton(title: "Review Again") { review.run() }
+            }
+        }
+        .padding(.horizontal, theme.s4)
+        .frame(height: 48)
+    }
+}
+
+private struct Placeholder<Actions: View>: View {
+    @Environment(\.theme) private var theme
+    let text: String
+    @ViewBuilder let actions: Actions
+
+    static var maxWidth: CGFloat { 460 }
+
+    var body: some View {
+        VStack(spacing: theme.s4) {
+            Text(text).foregroundStyle(theme.textSecondary).multilineTextAlignment(.center).textSelection(.enabled)
+            actions
+        }
+        .frame(maxWidth: Self.maxWidth)
+        .padding(theme.s6)
+    }
+}
+
+private struct Running: View {
+    @Environment(\.theme) private var theme
+    let review: ReviewModel
+
+    var body: some View {
+        VStack(spacing: theme.s3) {
+            ProgressView().controlSize(.small)
+            TimelineView(.periodic(from: .now, by: 1)) { _ in
+                let seconds = Int(Date.now.timeIntervalSince(review.startedAt ?? .now))
+                Text("Claude is reviewing… \(seconds)s").foregroundStyle(theme.textSecondary)
+            }
+        }
+    }
+}
+
+private struct Results: View {
+    @Environment(\.theme) private var theme
+    @Bindable var review: ReviewModel
+
+    var body: some View {
+        HStack(spacing: 0) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: theme.s5) {
+                    Summary(review: review)
+                    VStack(alignment: .leading, spacing: 2) {
+                        ForEach(review.files, id: \.self) { path in
+                            FileRow(path: path, comments: review.comments(in: path), selected: review.selectedFile == path) {
+                                review.selectedFile = path
+                            }
+                        }
+                    }
+                }
+                .padding(theme.s4)
+            }
+            .frame(width: 300)
+            .background(theme.surface)
+
+            ScrollView {
+                if let path = review.selectedFile {
+                    FileReview(review: review, path: path).padding(theme.s6)
+                }
+            }
+            .frame(maxWidth: .infinity)
+            .background(theme.surfaceRaised)
+        }
+    }
+}
+
+private struct Summary: View {
+    @Environment(\.theme) private var theme
+    let review: ReviewModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: theme.s2) {
+            if review.comments.isEmpty {
+                Text(review.appliedTitles.isEmpty ? "Clean branch. Nothing to nitpick." : "All comments handled.")
+                    .foregroundStyle(theme.diffAddedText)
+            } else {
+                HStack(spacing: theme.s2) {
+                    ForEach(ReviewSeverity.allCases.reversed(), id: \.self) { severity in
+                        let count = review.comments.filter { $0.severity == severity }.count
+                        if count > 0 { SeverityBadge(severity: severity, count: count) }
+                    }
+                }
+            }
+            if let summary = review.result?.summary, !summary.isEmpty {
+                Text(summary).foregroundStyle(theme.textSecondary).textSelection(.enabled)
+            }
+        }
+    }
+}
+
+private struct FileRow: View {
+    @Environment(\.theme) private var theme
+    let path: String
+    let comments: [ReviewComment]
+    let selected: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: theme.s2) {
+                Circle().fill(comments.map(\.severity).max().map { SeverityBadge.color($0, theme) } ?? .clear).frame(width: 6, height: 6)
+                Text((path as NSString).lastPathComponent).foregroundStyle(selected ? theme.textPrimary : theme.textSecondary).lineLimit(1)
+                Spacer(minLength: 0)
+                if !comments.isEmpty { Text("\(comments.count)").font(theme.small).foregroundStyle(theme.textTertiary) }
+            }
+            .padding(.horizontal, theme.s2)
+            .frame(height: theme.treeFileHeight)
+            .background(selected ? theme.fill : .clear, in: RoundedRectangle(cornerRadius: theme.radius))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(path)
+    }
+}
+
+/// One file: its whole-file comments, then its diff against the review base with comments under their lines.
+private struct FileReview: View {
+    @Environment(\.theme) private var theme
+    let review: ReviewModel
+    let path: String
+
+    var body: some View {
+        let comments = review.comments(in: path)
+        VStack(alignment: .leading, spacing: theme.s4) {
+            HStack {
+                Text(path).font(theme.code).foregroundStyle(theme.textSecondary).lineLimit(1).truncationMode(.head)
+                Spacer(minLength: 0)
+                let applicable = comments.filter(\.canApply).count
+                if applicable > 1 { TextButton(title: "Apply All (\(applicable))") { review.applyAll(in: path) } }
+            }
+            ForEach(comments.filter(\.isFileLevel)) { NitCard(comment: $0, review: review) }
+            if let diff = review.fileDiff, diff.path == path {
+                DiffView(file: diff, accessory: { line in
+                    let here = comments.filter { !$0.isFileLevel && $0.endLine == line.newLine && line.kind != .removed }
+                    return here.isEmpty ? nil : AnyView(VStack(spacing: theme.s2) {
+                        ForEach(here) { NitCard(comment: $0, review: review) }
+                    }.padding(theme.s2))
+                })
+            }
+        }
+    }
+}
+
+struct NitCard: View {
+    @Environment(\.theme) private var theme
+    let comment: ReviewComment
+    let review: ReviewModel
+
+    static let maxWidth: CGFloat = 720
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: theme.s2) {
+            HStack(spacing: theme.s2) {
+                SeverityBadge(severity: comment.severity)
+                Text(comment.title.isEmpty ? comment.category : comment.title).foregroundStyle(theme.textPrimary)
+                Spacer(minLength: 0)
+                Text(comment.isFileLevel ? "whole file" : comment.startLine == comment.endLine ? "line \(comment.startLine)" : "lines \(comment.startLine)–\(comment.endLine)")
+                    .font(theme.small).foregroundStyle(theme.textTertiary)
+            }
+            Text(comment.message).foregroundStyle(theme.textSecondary).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+            if let suggestion = comment.suggestion {
+                SuggestionPreview(original: comment.originalSnippet, suggestion: suggestion)
+            }
+            HStack(spacing: theme.s3) {
+                Spacer(minLength: 0)
+                Button("Dismiss") { review.dismiss(comment) }.buttonStyle(.plain).foregroundStyle(theme.textTertiary)
+                if comment.canApply {
+                    Button("Apply") { review.apply(comment) }.buttonStyle(.plain).foregroundStyle(theme.accent)
+                }
+            }
+            .font(theme.small)
+        }
+        .padding(theme.s3)
+        .frame(maxWidth: Self.maxWidth, alignment: .leading)
+        .background(theme.surface, in: RoundedRectangle(cornerRadius: theme.radius))
+        .overlay(alignment: .leading) {
+            RoundedRectangle(cornerRadius: 1).fill(SeverityBadge.color(comment.severity, theme)).frame(width: 2).padding(.vertical, theme.s2)
+        }
+    }
+}
+
+private struct SuggestionPreview: View {
+    @Environment(\.theme) private var theme
+    let original: String
+    let suggestion: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(Array(lines(original).enumerated()), id: \.offset) { _, line in
+                row("−", line, theme.diffRemoved, theme.diffRemovedText)
+            }
+            ForEach(Array(lines(suggestion).enumerated()), id: \.offset) { _, line in
+                row("+", line, theme.diffAdded, theme.diffAddedText)
+            }
+        }
+        .font(theme.codeSmall)
+        .clipShape(RoundedRectangle(cornerRadius: theme.radiusSmall))
+    }
+
+    private func lines(_ s: String) -> [String] {
+        var lines = s.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+        if lines.last == "" { lines.removeLast() }
+        return lines
+    }
+
+    private func row(_ sign: String, _ text: String, _ background: Color, _ signColor: Color) -> some View {
+        HStack(spacing: theme.s2) {
+            Text(sign).foregroundStyle(signColor)
+            Text(text).foregroundStyle(theme.textPrimary).textSelection(.enabled)
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, theme.s2)
+        .frame(minHeight: theme.codeLineHeight)
+        .background(background)
+    }
+}
+
+struct SeverityBadge: View {
+    @Environment(\.theme) private var theme
+    let severity: ReviewSeverity
+    var count: Int? = nil
+
+    var body: some View {
+        Text([count.map(String.init), severity.rawValue.lowercased()].compactMap { $0 }.joined(separator: " "))
+            .font(theme.small)
+            .foregroundStyle(Self.color(severity, theme))
+            .padding(.horizontal, 6)
+            .frame(height: theme.badgeHeight)
+            .background(Self.color(severity, theme).opacity(0.14), in: Capsule())
+            .fixedSize()
+    }
+
+    static func color(_ severity: ReviewSeverity, _ theme: Theme) -> Color {
+        switch severity {
+        case .bug: theme.diffRemovedText
+        case .warning: theme.synString
+        case .suggestion: theme.accent
+        case .info: theme.textTertiary
+        }
+    }
+}

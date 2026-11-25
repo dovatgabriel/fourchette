@@ -4,6 +4,17 @@ import Foundation
 enum Subprocess {
     struct LaunchFailed: Error {}
 
+    /// Apps launched from Finder get a minimal PATH, so the usual install directories are searched too.
+    static let searchPaths = ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", NSHomeDirectory() + "/.local/bin"]
+
+    static var pathVariable: String {
+        ([ProcessInfo.processInfo.environment["PATH"]].compactMap { $0 } + searchPaths).joined(separator: ":")
+    }
+
+    static func findTool(_ name: String) -> String? {
+        pathVariable.split(separator: ":").map { "\($0)/\(name)" }.first { FileManager.default.isExecutableFile(atPath: $0) }
+    }
+
     struct Result: Sendable {
         let stdout: Data
         let stderr: Data

@@ -3,7 +3,7 @@ import GitKit
 import Observation
 
 enum SidebarItem: Hashable {
-  case localChanges, allCommits
+  case localChanges, allCommits, review
   case ref(sha: String, name: String)  // branch or tag: jump to its commit
   case stash(Stash)
 }
@@ -58,6 +58,7 @@ final class Repository: Identifiable {
   var inspectedFile: InspectedFile?
   /// Pipelines and pull/merge requests, when the remote is on GitHub or GitLab and its CLI is installed.
   private(set) var ci: CIMonitor?
+  @ObservationIgnored private(set) lazy var review = ReviewModel(repo: self)
 
   var error: String?
 

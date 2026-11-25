@@ -103,7 +103,6 @@ public actor CIClient {
   let project: String
   let root: URL
 
-  static let searchPaths = ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin"]
   public static let logTailLines = 400
 
   init(provider: Provider, toolPath: String, host: String, project: String, root: URL) {
@@ -126,7 +125,7 @@ public actor CIClient {
     } else {
       return nil
     }
-    guard let tool = findTool(provider.tool) else { return nil }
+    guard let tool = Subprocess.findTool(provider.tool) else { return nil }
     return CIClient(provider: provider, toolPath: tool, host: host, project: project, root: root)
   }
 
@@ -148,11 +147,6 @@ public actor CIClient {
     return (host.lowercased(), path)
   }
 
-  /// Apps launched from Finder get a minimal PATH, so Homebrew's directories are searched explicitly.
-  static func findTool(_ name: String) -> String? {
-    let path = ProcessInfo.processInfo.environment["PATH"]?.split(separator: ":").map(String.init) ?? []
-    return (path + searchPaths).map { "\($0)/\(name)" }.first { FileManager.default.isExecutableFile(atPath: $0) }
-  }
 
   // MARK: queries
 
@@ -222,7 +216,7 @@ public actor CIClient {
 
   private func run(_ args: [String]) async throws -> Data {
     var env = ProcessInfo.processInfo.environment
-    env["PATH"] = ([env["PATH"]].compactMap { $0 } + Self.searchPaths).joined(separator: ":")  // both CLIs call git
+    env["PATH"] = Subprocess.pathVariable  // both CLIs call git
     env["GH_PROMPT_DISABLED"] = "1"
     env["GH_NO_UPDATE_NOTIFIER"] = "1"
     env["NO_COLOR"] = "1"

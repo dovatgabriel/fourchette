@@ -28,6 +28,8 @@ struct RepositoryView: View {
                 switch repo.sidebar {
                 case .localChanges:
                     LocalChangesView(repo: repo)
+                case .review:
+                    ReviewView(repo: repo).background(theme.surface)
                 default:
                     HStack(spacing: 0) {
                         HistoryView(repo: repo)
