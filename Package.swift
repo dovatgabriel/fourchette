@@ -13,8 +13,8 @@ let package = Package(
         .executableTarget(
             name: "Fourchette",
             dependencies: ["GitKit"],
-            // Cascadia Code (SIL OFL 1.1, license alongside), the default UI and code font.
-            resources: [.copy("Resources/Fonts"), .copy("Resources/AppIcon.icns")]
+            // Cascadia Code (SIL OFL 1.1, license alongside), the default UI and code font; provider marks (CC0).
+            resources: [.copy("Resources/Fonts"), .copy("Resources/AppIcon.icns"), .copy("Resources/ProviderIcons")]
         ),
         .testTarget(
             name: "GitKitTests",

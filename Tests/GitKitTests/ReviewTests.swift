@@ -173,8 +173,7 @@ import Testing
         {"filePath":"other.swift","startLine":1,"endLine":1,"severity":"BUG","category":"logic","title":"t3","message":"m3",
          "originalSnippet":"x","suggestion":null}]}
       """
-    let answer = try JSONDecoder().decode(ClaudeReviewer.Answer.self, from: Data(json.utf8))
-    let result = ClaudeReviewer.result(from: answer, context: Self.context)
+    let result = try ReviewAnswer.decode(json).result(for: Self.context)
     #expect(result.comments.map(\.title) == ["t2", "t1"])
     #expect(result.comments[0].suggestion == nil)
     #expect(result.comments[1].severity == .warning && result.comments[1].startLine == 2)
@@ -199,5 +198,117 @@ import Testing
     #expect(args.contains("--setting-sources\n\n--strict-mcp-config"))
     #expect(args.contains("Read(**/.env)") && args.contains("--tools\nRead,Grep,Glob"))
     #expect(try String(contentsOf: dir.appendingPathComponent("stdin.txt"), encoding: .utf8).contains("## Diff"))
+  }
+}
+
+@Suite struct APIReviewerTests {
+  private static let context = ReviewContext(
+    branch: "feat", base: "main", baseCommit: "x",
+    diffs: [FileDiff(change: FileChange(path: "f.swift", oldPath: nil, kind: .modified), isBinary: false, hunks: [])],
+    contents: ["f.swift": "a\nlet x = 1\nb\n"], recentCommits: [], readme: nil)
+  private static let answer =
+    #"{"summary":"s","comments":[{"filePath":"f.swift","startLine":2,"endLine":2,"severity":"BUG","category":"logic","title":"t","message":"m","originalSnippet":"let x = 1","suggestion":"let x = 2"}]}"#
+
+  private func reviewer(_ provider: ReviewProvider, key: String? = "k", status: Int = 200, body: String) -> (APIReviewer, Box) {
+    let box = Box()
+    let reviewer = APIReviewer(provider: provider, baseURL: URL(string: provider.defaultBaseURL!)!, key: key) { request in
+      box.request = request
+      return (Data(body.utf8), HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: nil)!)
+    }
+    return (reviewer, box)
+  }
+
+  final class Box: @unchecked Sendable { var request: URLRequest? }
+
+  private func json(_ request: URLRequest?) throws -> [String: Any] {
+    let body = try #require(request?.httpBody)
+    return try #require(JSONSerialization.jsonObject(with: body) as? [String: Any])
+  }
+
+  private func quoted(_ s: String) -> String { String(data: try! JSONSerialization.data(withJSONObject: [s]), encoding: .utf8)!.dropFirst().dropLast().description }
+
+  @Test func anthropicUsesStructuredOutputAndDefaultFallbacks() async throws {
+    let (r, box) = reviewer(.anthropic, body: #"{"stop_reason":"end_turn","content":[{"type":"text","text":\#(quoted(Self.answer))}]}"#)
+    let result = try await r.review(Self.context, in: URL(fileURLWithPath: "/"), model: "claude-opus-5-5")
+    #expect(result.comments.first?.title == "t")
+    let request = try #require(box.request)
+    #expect(request.url?.absoluteString == "https://api.anthropic.com/v1/messages")
+    #expect(request.value(forHTTPHeaderField: "x-api-key") == "k" && request.value(forHTTPHeaderField: "anthropic-version") == "2026-10-21")
+    #expect(request.value(forHTTPHeaderField: "anthropic-beta") == "server-side-fallback-2026-07-01")
+    let body = try json(request)
+    #expect(body["fallbacks"] as? String == "default")
+    let config = try #require(body["output_config"] as? [String: Any])
+    #expect((config["format"] as? [String: Any])?["type"] as? String == "json_schema" && config["effort"] as? String == "high")
+    #expect(!(body["system"] as? String ?? "").contains("Tools:"))
+  }
+
+  @Test func haikuGetsNoFallback() throws {
+    let (r, _) = reviewer(.anthropic, body: "{}")
+    let request = try r.request(system: "s", user: "u", model: "claude-haiku-5-5")
+    let body = try json(request)
+    #expect(request.value(forHTTPHeaderField: "anthropic-beta") == nil && body["fallbacks"] == nil)
+  }
+
+  @Test func openAICompatibleAndGeminiAndOllamaShapes() async throws {
+    let openAI = #"{"choices":[{"finish_reason":"stop","message":{"content":\#(quoted(Self.answer))}}]}"#
+    for provider in [ReviewProvider.openAI, .lmStudio] {
+      let (r, box) = reviewer(provider, key: provider == .lmStudio ? nil : "k", body: openAI)
+      #expect(try await r.review(Self.context, in: URL(fileURLWithPath: "/"), model: "m").comments.count == 1)
+      #expect(box.request?.url?.lastPathComponent == "completions")
+      #expect(box.request?.value(forHTTPHeaderField: "Authorization") == (provider == .lmStudio ? nil : "Bearer k"))
+      let body = try json(box.request)
+      #expect((body["response_format"] as? [String: Any])?["type"] as? String == "json_schema")
+    }
+
+    let gemini = #"{"candidates":[{"finishReason":"STOP","content":{"parts":[{"text":\#(quoted(Self.answer))}]}}]}"#
+    let (g, gbox) = reviewer(.gemini, body: gemini)
+    #expect(try await g.review(Self.context, in: URL(fileURLWithPath: "/"), model: "gemini-3.7-flash").comments.count == 1)
+    #expect(gbox.request?.url?.absoluteString.hasSuffix("models/gemini-3.7-flash:generateContent") == true)
+    #expect(gbox.request?.value(forHTTPHeaderField: "x-goog-api-key") == "k")
+
+    let ollama = #"{"message":{"role":"assistant","content":\#(quoted("```json\n" + Self.answer + "\n```"))}}"#
+    let (o, obox) = reviewer(.ollama, key: nil, body: ollama)
+    #expect(try await o.review(Self.context, in: URL(fileURLWithPath: "/"), model: "qwen").comments.count == 1)
+    let ollamaBody = try json(obox.request)
+    #expect((ollamaBody["options"] as? [String: Any])?["num_ctx"] as? Int == 32_768)
+  }
+
+  @Test func failuresAreTyped() async {
+    let root = URL(fileURLWithPath: "/")
+    await #expect(throws: ReviewError.missingKey("OpenAI")) {
+      try await reviewer(.openAI, key: nil, body: "{}").0.review(Self.context, in: root, model: "m")
+    }
+    await #expect(throws: ReviewError.badKey("Anthropic API")) {
+      try await reviewer(.anthropic, status: 401, body: #"{"error":{"message":"invalid x-api-key"}}"#).0.review(Self.context, in: root, model: "m")
+    }
+    await #expect(throws: ReviewError.rateLimited("Google Gemini")) {
+      try await reviewer(.gemini, status: 429, body: "{}").0.review(Self.context, in: root, model: "m")
+    }
+    await #expect(throws: ReviewError.failed("OpenAI answered 400: bad schema")) {
+      try await reviewer(.openAI, status: 400, body: #"{"error":{"message":"bad schema"}}"#).0.review(Self.context, in: root, model: "m")
+    }
+    await #expect(throws: ReviewError.cutOff) {
+      try await reviewer(.anthropic, body: #"{"stop_reason":"max_tokens","content":[]}"#).0.review(Self.context, in: root, model: "m")
+    }
+    await #expect(throws: ReviewError.refused("no")) {
+      try await reviewer(.openAI, body: #"{"choices":[{"message":{"refusal":"no","content":null}}]}"#).0.review(Self.context, in: root, model: "m")
+    }
+    let down = APIReviewer(provider: .ollama, baseURL: URL(string: "http://localhost:11434")!, key: nil) { _ in throw URLError(.cannotConnectToHost) }
+    await #expect(throws: ReviewError.unreachable("Ollama", "http://localhost:11434")) {
+      try await down.review(Self.context, in: root, model: "m")
+    }
+  }
+
+  @Test func listsLocalModels() async throws {
+    let ollama = try await APIReviewer.localModels(.ollama, baseURL: URL(string: "http://x")!) { r in
+      #expect(r.url?.path == "/api/tags")
+      return (Data(#"{"models":[{"name":"qwen2.5-coder:32b"},{"name":"llama3.2:latest"}]}"#.utf8), URLResponse())
+    }
+    #expect(ollama == ["llama3.2:latest", "qwen2.5-coder:32b"])
+    let lm = try await APIReviewer.localModels(.lmStudio, baseURL: URL(string: "http://x/v1")!) { r in
+      #expect(r.url?.path == "/v1/models")
+      return (Data(#"{"data":[{"id":"qwen/qwen3-vl-8b"},{"id":"text-embedding-nomic-embed-text-v1.5"}]}"#.utf8), URLResponse())
+    }
+    #expect(lm == ["qwen/qwen3-vl-8b"])
   }
 }

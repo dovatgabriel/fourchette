@@ -3,7 +3,12 @@ import Foundation
 public enum ReviewError: Error, Equatable, LocalizedError {
   case claudeNotInstalled
   case notLoggedIn
+  case missingKey(String)
+  case badKey(String)
+  case rateLimited(String)
+  case unreachable(String, String)
   case refused(String)
+  case cutOff
   case failed(String)
   case unreadableAnswer
 
@@ -11,6 +16,11 @@ public enum ReviewError: Error, Equatable, LocalizedError {
     switch self {
     case .claudeNotInstalled: "Claude Code isn't installed. Install it, then sign in with `claude` in a terminal."
     case .notLoggedIn: "Claude Code isn't signed in. Run `claude` in a terminal and log in, then retry."
+    case .missingKey(let provider): "Add your \(provider) key in Settings to run reviews with it."
+    case .badKey(let provider): "\(provider) rejected the API key. Check it in Settings."
+    case .rateLimited(let provider): "\(provider) is rate limiting this key. Wait a moment, then retry."
+    case .unreachable(let provider, let url): "\(provider) isn't answering at \(url). Start it, or fix the address in Settings."
+    case .cutOff: "The answer was cut off before it finished. Retry, or review a smaller branch."
     case .refused(let why): "Claude declined to review this diff\(why.isEmpty ? "." : ": \(why)")"
     case .failed(let message): "The review failed: \(message)"
     case .unreadableAnswer: "Claude's answer couldn't be read. Retry the review."
@@ -21,7 +31,7 @@ public enum ReviewError: Error, Equatable, LocalizedError {
 /// Reviews a branch with the `claude` CLI in print mode, so the user's Claude login is used and no key is stored.
 /// The run is isolated from the user's own Claude setup: no settings files (hooks, plugins), no MCP servers,
 /// read-only file tools with secrets denied, no saved session.
-public actor ClaudeReviewer {
+public actor ClaudeReviewer: Reviewer {
   let toolPath: String
 
   public static let models = ["opus", "sonnet", "haiku"]
@@ -52,8 +62,7 @@ public actor ClaudeReviewer {
       throw ReviewError.claudeNotInstalled
     }
     try Task.checkCancellation()
-    let answer = try Self.parse(stdout: result.stdout, stderr: result.stderr)
-    return Self.result(from: answer, context: context)
+    return try Self.parse(stdout: result.stdout, stderr: result.stderr).result(for: context)
   }
 
   static func arguments(model: String) -> [String] {
@@ -62,39 +71,23 @@ public actor ClaudeReviewer {
       "-p", "--setting-sources", "", "--strict-mcp-config", "--no-session-persistence",
       "--model", model, "--effort", effort, "--max-turns", String(maxTurns),
       "--tools", "Read,Grep,Glob", "--settings", settings,
-      "--system-prompt", ReviewPrompt.system,
+      "--system-prompt", ReviewPrompt.system(tools: true),
       "--output-format", "json", "--json-schema", ReviewPrompt.schema,
     ]
   }
 
   // MARK: answer
 
-  struct Answer: Decodable {
-    struct Comment: Decodable {
-      let filePath: String
-      let startLine: Int?
-      let endLine: Int?
-      let severity: String?
-      let category: String?
-      let title: String?
-      let message: String
-      let originalSnippet: String?
-      let suggestion: String?
-    }
-    let summary: String?
-    let comments: [Comment]?
-  }
-
   private struct Envelope: Decodable {
     let isError: Bool?
     let subtype: String?
     let result: String?
     let stopReason: String?
-    let structuredOutput: Answer?
+    let structuredOutput: ReviewAnswer?
   }
 
   /// The CLI's JSON envelope: login and refusal problems become typed errors, the rest carries its own message.
-  static func parse(stdout: Data, stderr: Data) throws -> Answer {
+  static func parse(stdout: Data, stderr: Data) throws -> ReviewAnswer {
     let decoder = JSONDecoder()
     decoder.keyDecodingStrategy = .convertFromSnakeCase
     guard let envelope = try? decoder.decode(Envelope.self, from: stdout) else {
@@ -110,25 +103,5 @@ public actor ClaudeReviewer {
     }
     guard let answer = envelope.structuredOutput else { throw ReviewError.unreadableAnswer }
     return answer
-  }
-
-  /// Comments on files outside the review are dropped; the rest are re-anchored on their snippet and sorted bugs first.
-  static func result(from answer: Answer, context: ReviewContext) -> ReviewResult {
-    let reviewed = Set(context.diffs.map(\.path))
-    let comments = (answer.comments ?? []).compactMap { raw -> ReviewComment? in
-      guard reviewed.contains(raw.filePath), !raw.message.isEmpty else { return nil }
-      let start = max(0, raw.startLine ?? 0)
-      let snippet = raw.originalSnippet ?? ""
-      let suggestion = raw.suggestion.flatMap { $0.trimmingCharacters(in: .whitespaces).isEmpty || snippet.isEmpty ? nil : $0 }
-      let comment = ReviewComment(
-        filePath: raw.filePath, startLine: start, endLine: max(start, raw.endLine ?? start),
-        severity: ReviewSeverity(rawValue: raw.severity?.uppercased() ?? "") ?? .info, category: raw.category ?? "other",
-        title: raw.title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "", message: raw.message,
-        originalSnippet: snippet, suggestion: suggestion)
-      return ReviewAnchoring.anchor(comment, in: context.contents[raw.filePath] ?? nil)
-    }
-    return ReviewResult(
-      summary: answer.summary ?? "",
-      comments: comments.sorted { ($1.severity, $0.filePath, $0.startLine) < ($0.severity, $1.filePath, $1.startLine) })
   }
 }

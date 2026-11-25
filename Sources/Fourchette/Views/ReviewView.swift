@@ -13,7 +13,7 @@ struct ReviewView: View {
             Group {
                 switch review.phase {
                 case .idle:
-                    Placeholder(text: "Claude reviews this branch's changes against \(review.base ?? "the base branch"): committed and uncommitted work, untracked files left out. The diff goes to Anthropic through your Claude Code login.") {
+                    Placeholder(text: "Reviews this branch's changes against \(review.base ?? "the base branch"): committed and uncommitted work, untracked files left out. \(ReviewSettings.provider.privacyNote) Provider and model are in Settings (⌘,).") {
                         TextButton(title: "Review Branch") { review.run() }
                     }
                 case .running:
@@ -38,6 +38,7 @@ private struct ReviewHeader: View {
     @Environment(\.theme) private var theme
     let repo: Repository
     @Bindable var review: ReviewModel
+    @AppStorage(ReviewSettings.providerKey) private var provider = ReviewProvider.claudeCode
 
     var body: some View {
         HStack(spacing: theme.s3) {
@@ -56,6 +57,15 @@ private struct ReviewHeader: View {
                     Task { await review.commitFixes() }
                 }
             }
+            SettingsLink {
+                HStack(spacing: theme.s2) {
+                    ProviderIcon(provider: provider).frame(width: 12, height: 12)
+                    Text(ReviewSettings.model(for: provider)).lineLimit(1)
+                }
+                .font(theme.small).foregroundStyle(theme.textTertiary)
+            }
+            .buttonStyle(.plain)
+            .help("\(provider.displayName) · change in Settings")
             if review.phase == .running {
                 TextButton(title: "Cancel") { review.cancel() }
             } else if review.phase != .idle {
@@ -93,7 +103,7 @@ private struct Running: View {
             ProgressView().controlSize(.small)
             TimelineView(.periodic(from: .now, by: 1)) { _ in
                 let seconds = Int(Date.now.timeIntervalSince(review.startedAt ?? .now))
-                Text("Claude is reviewing… \(seconds)s").foregroundStyle(theme.textSecondary)
+                Text("Reviewing with \(review.runningWith)… \(seconds)s").foregroundStyle(theme.textSecondary)
             }
         }
     }

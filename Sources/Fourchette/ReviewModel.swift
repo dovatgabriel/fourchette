@@ -22,10 +22,11 @@ final class ReviewModel {
   private(set) var appliedTitles: [String] = []
   private(set) var appliedPaths: Set<String> = []
   private(set) var startedAt: Date?
+  /// "opus · Claude Code", shown while the review runs.
+  private(set) var runningWith = ""
   private var appliedBug = false
   private var task: Task<Void, Never>?
 
-  static let modelKey = "reviewModel"
 
   init(repo: Repository) {
     self.repo = repo
@@ -51,11 +52,14 @@ final class ReviewModel {
       phase = .failed("Pick a base branch to compare with.")
       return
     }
-    guard let reviewer = ClaudeReviewer.find() else {
-      phase = .failed(ReviewError.claudeNotInstalled.localizedDescription)
+    let reviewer: any Reviewer, model: String
+    switch ReviewSettings.reviewer() {
+    case .success(let setup): (reviewer, model) = setup
+    case .failure(let problem):
+      phase = .failed(problem.localizedDescription)
       return
     }
-    let model = UserDefaults.standard.string(forKey: Self.modelKey) ?? ClaudeReviewer.defaultModel
+    runningWith = "\(model) · \(ReviewSettings.provider.displayName)"
     phase = .running
     startedAt = .now
     task = Task {

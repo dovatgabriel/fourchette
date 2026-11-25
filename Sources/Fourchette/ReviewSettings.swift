@@ -1,0 +1,92 @@
+import Foundation
+import GitKit
+import Security
+
+/// Which provider and model reviews use, per-provider server addresses, and API keys (in the Keychain).
+@MainActor
+enum ReviewSettings {
+  static let providerKey = "reviewProvider"
+
+  static var provider: ReviewProvider {
+    get { UserDefaults.standard.string(forKey: providerKey).flatMap(ReviewProvider.init(rawValue:)) ?? .claudeCode }
+    set { UserDefaults.standard.set(newValue.rawValue, forKey: providerKey) }
+  }
+
+  static func modelKey(_ provider: ReviewProvider) -> String { "reviewModel.\(provider.rawValue)" }
+  static func baseURLKey(_ provider: ReviewProvider) -> String { "reviewBaseURL.\(provider.rawValue)" }
+
+  static func model(for provider: ReviewProvider) -> String {
+    UserDefaults.standard.string(forKey: modelKey(provider)) ?? provider.defaultModel ?? ""
+  }
+
+  static func baseURL(for provider: ReviewProvider) -> URL? {
+    let stored = UserDefaults.standard.string(forKey: baseURLKey(provider)) ?? ""
+    return URL(string: stored.isEmpty ? provider.defaultBaseURL ?? "" : stored)
+  }
+
+  /// The reviewer for the chosen provider, or the reason it can't run yet.
+  static func reviewer() -> Result<(any Reviewer, model: String), ReviewSetupError> {
+    let provider = provider
+    let model = model(for: provider)
+    guard !model.isEmpty else { return .failure(.noModel(provider.displayName)) }
+    if provider == .claudeCode {
+      guard let claude = ClaudeReviewer.find() else { return .failure(.claudeMissing) }
+      return .success((claude, model))
+    }
+    guard let url = baseURL(for: provider) else { return .failure(.badAddress(provider.displayName)) }
+    return .success((APIReviewer(provider: provider, baseURL: url, key: Keychain.read(provider.rawValue)), model))
+  }
+}
+
+enum ReviewSetupError: Error, LocalizedError {
+  case noModel(String), claudeMissing, badAddress(String)
+
+  var errorDescription: String? {
+    switch self {
+    case .noModel(let provider): "Pick a \(provider) model in Settings (⌘,)."
+    case .claudeMissing: ReviewError.claudeNotInstalled.localizedDescription
+    case .badAddress(let provider): "The \(provider) address in Settings isn't a valid URL."
+    }
+  }
+}
+
+/// API keys as generic passwords in the login Keychain, one per provider.
+enum Keychain {
+  static let service = "ch.gabrieldovat.fourchette.review"
+
+  struct Failure: Error, LocalizedError {
+    let status: OSStatus
+    var errorDescription: String? {
+      "Keychain error \(status): \(SecCopyErrorMessageString(status, nil) as String? ?? "unknown")"
+    }
+  }
+
+  private static func query(_ account: String) -> [String: Any] {
+    [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service, kSecAttrAccount as String: account]
+  }
+
+  static func read(_ account: String) -> String? {
+    var q = query(account)
+    q[kSecReturnData as String] = true
+    q[kSecMatchLimit as String] = kSecMatchLimitOne
+    var item: CFTypeRef?
+    let status = SecItemCopyMatching(q as CFDictionary, &item)
+    guard status == errSecSuccess, let data = item as? Data else {
+      if status != errSecItemNotFound { NSLog("keychain: read failed with status \(status)") }
+      return nil
+    }
+    return String(decoding: data, as: UTF8.self)
+  }
+
+  /// An empty value removes the key.
+  static func save(_ value: String, for account: String) throws {
+    let deleted = SecItemDelete(query(account) as CFDictionary)
+    guard deleted == errSecSuccess || deleted == errSecItemNotFound else { throw Failure(status: deleted) }
+    guard !value.isEmpty else { return }
+    var q = query(account)
+    q[kSecValueData as String] = Data(value.utf8)
+    q[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlocked
+    let added = SecItemAdd(q as CFDictionary, nil)
+    guard added == errSecSuccess else { throw Failure(status: added) }
+  }
+}

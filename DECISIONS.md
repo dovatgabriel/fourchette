@@ -37,6 +37,10 @@ Short log of choices that are not obvious from the code.
 - The answer comes back as `structured_output` validated against a JSON schema (`--json-schema`), so there is no lenient JSON scraping.
 - Each comment carries a verbatim copy of its lines; it is re-anchored on that copy, falls back to a whole-file comment when it can't be found, and Apply refuses rather than guess. After an apply, the file's other comments are re-anchored on the new content.
 - Reviews live in memory only; a new review replaces the previous one.
+- Providers: Claude Code (CLI), Anthropic / OpenAI / Gemini APIs, Ollama and LM Studio (OpenAI-compatible, local). HTTP providers get one request in their structured-output mode (`output_config.format`, `response_format: json_schema`, `responseJsonSchema`, Ollama `format`) with the same schema, and no file tools: only Claude Code can read related files.
+- Anthropic API requests set `effort: high` and opt into `fallbacks: "default"` (beta `server-side-fallback-2026-07-01`) except on Haiku, which has no server-side fallback.
+- API keys live in the login Keychain (generic password per provider, accessible when unlocked), never in UserDefaults. Ollama gets `num_ctx` 32k because its default context silently drops most of the prompt; LM Studio's context is set when the model is loaded.
+- Provider marks are Simple Icons SVGs (CC0) rendered by `NSImage` as template images; LM Studio uses a system symbol.
 
 ## Graph
 - Lanes never move sideways. A freed lane leaves a hole that the next branch reuses. Only edges touching a node are diagonal, so there are no confusing crossings.
