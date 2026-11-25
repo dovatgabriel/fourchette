@@ -16,8 +16,6 @@ struct SidebarView: View {
                     SidebarRow(title: "All Commits", symbol: "list.bullet", selected: repo.sidebar == .allCommits) {
                         repo.sidebar = .allCommits
                     }
-                    SidebarRow(title: "Review", symbol: "sparkles", count: repo.review.comments.count,
-                               selected: repo.sidebar == .review) { repo.sidebar = .review }
                 }
                 if let ci = repo.ci, !ci.changeRequests.isEmpty {
                     Section(title: ci.requestNoun) {

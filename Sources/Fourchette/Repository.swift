@@ -3,7 +3,7 @@ import GitKit
 import Observation
 
 enum SidebarItem: Hashable {
-  case localChanges, allCommits, review
+  case localChanges, allCommits
   case ref(sha: String, name: String)  // branch or tag: jump to its commit
   case stash(Stash)
 }
@@ -39,7 +39,15 @@ final class Repository: Identifiable {
 
   // selection
   var sidebar: SidebarItem = .allCommits
-  var selectedSHA: String? { didSet { if selectedSHA != oldValue { loadDetail() } } }
+  /// The detail pane shows the branch review instead of a commit, until a commit is picked again.
+  var detailShowsReview = false
+  var selectedSHA: String? {
+    didSet {
+      guard selectedSHA != oldValue else { return }
+      detailShowsReview = false
+      loadDetail()
+    }
+  }
   private(set) var detail: CommitDetail?
   private(set) var files: [FileDiff] = []
   var selectedFile: String?

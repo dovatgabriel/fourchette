@@ -17,8 +17,8 @@ final class ReviewModel {
   /// The commit the reviewed diffs start from, kept so file diffs shown later match what was reviewed.
   private(set) var baseCommit: String?
   private(set) var reviewedFiles: [String] = []
-  var selectedFile: String? { didSet { if selectedFile != oldValue { loadFileDiff() } } }
-  private(set) var fileDiff: FileDiff?
+  /// Each reviewed file's diff against the review base, reloaded after a suggestion lands in it.
+  private(set) var fileDiffs: [String: FileDiff] = [:]
   private(set) var appliedTitles: [String] = []
   private(set) var appliedPaths: Set<String> = []
   private(set) var startedAt: Date?
@@ -89,8 +89,7 @@ final class ReviewModel {
     appliedPaths = []
     appliedBug = false
     phase = .done
-    selectedFile = files.first
-    loadFileDiff()
+    loadDiffs()
   }
 
   func dismiss(_ comment: ReviewComment) {
@@ -137,7 +136,7 @@ final class ReviewModel {
   }
 
   private func afterApplying(_ path: String) {
-    if selectedFile == path { loadFileDiff() }
+    loadDiffs(of: [path])
     Task { await repo.refreshStatus() }
   }
 
@@ -154,15 +153,14 @@ final class ReviewModel {
 
   // MARK: file diff
 
-  private func loadFileDiff() {
-    guard let path = selectedFile, let baseCommit else {
-      fileDiff = nil
-      return
-    }
+  private func loadDiffs(of paths: [String] = []) {
+    guard let baseCommit else { return }
     Task {
       do {
-        let diff = try await repo.client.diff(from: baseCommit, paths: [path]).first
-        if selectedFile == path { fileDiff = diff }
+        let diffs = try await repo.client.diff(from: baseCommit, paths: paths)
+        if paths.isEmpty { fileDiffs = [:] }
+        for path in paths { fileDiffs[path] = nil }
+        for diff in diffs { fileDiffs[diff.path] = diff }
       } catch {
         repo.error = error.localizedDescription
       }

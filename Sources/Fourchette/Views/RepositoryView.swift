@@ -28,8 +28,6 @@ struct RepositoryView: View {
                 switch repo.sidebar {
                 case .localChanges:
                     LocalChangesView(repo: repo)
-                case .review:
-                    ReviewView(repo: repo).background(theme.surface)
                 default:
                     HStack(spacing: 0) {
                         HistoryView(repo: repo)
@@ -37,7 +35,13 @@ struct RepositoryView: View {
                             .background(theme.surface)
                         if detailVisible {
                             ResizeHandle(width: $detailWidth, range: 320...900)
-                            CommitDetailView(repo: repo) { withAnimation(theme.appear) { detailVisible = false } }
+                            Group {
+                                if repo.detailShowsReview {
+                                    ReviewPanel(repo: repo) { withAnimation(theme.appear) { detailVisible = false; repo.detailShowsReview = false } }
+                                } else {
+                                    CommitDetailView(repo: repo) { withAnimation(theme.appear) { detailVisible = false } }
+                                }
+                            }
                                 .frame(width: detail)
                                 .background(theme.surfaceRaised)
                                 .transition(.move(edge: .trailing).combined(with: .opacity))

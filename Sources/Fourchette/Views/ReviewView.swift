@@ -2,19 +2,28 @@ import AppKit
 import GitKit
 import SwiftUI
 
-/// Claude's review of the current branch: run it, read the comments in place in each file's diff, apply or dismiss them.
-struct ReviewView: View {
+/// The branch review in the detail pane: run it, then read each comment under its line in the file's diff,
+/// apply or dismiss it.
+struct ReviewPanel: View {
     @Environment(\.theme) private var theme
     @Bindable var repo: Repository
+    let close: () -> Void
 
     var body: some View {
         let review = repo.review
         VStack(spacing: 0) {
+            HStack(spacing: theme.s1) {
+                Text("Branch Review").font(theme.small).foregroundStyle(theme.textTertiary).padding(.leading, theme.s4)
+                Spacer(minLength: 0)
+                IconButton(symbol: "xmark", label: "Close Review", action: close)
+            }
+            .padding(.horizontal, theme.s2)
+            .frame(height: 36)
             ReviewHeader(repo: repo, review: review)
             Group {
                 switch review.phase {
                 case .idle:
-                    Placeholder(text: "Reviews this branch's changes against \(review.base ?? "the base branch"): committed and uncommitted work, untracked files left out. \(ReviewSettings.provider.privacyNote) Provider and model are in Settings (⌘,).") {
+                    Placeholder(text: "Reviews this branch's changes against \(review.base ?? "the base branch"): committed and uncommitted work, untracked files left out. \(ReviewSettings.provider.privacyNote)") {
                         TextButton(title: "Review Branch") { review.run() }
                     }
                 case .running:
@@ -35,6 +44,39 @@ struct ReviewView: View {
     }
 }
 
+/// Top right of the history: opens the review in the detail pane, with its comment count once it has run.
+struct ReviewButton: View {
+    @Environment(\.theme) private var theme
+    let repo: Repository
+    @AppStorage("detailVisible") private var detailVisible = true
+    @State private var hovering = false
+
+    var body: some View {
+        let active = repo.detailShowsReview && detailVisible
+        let count = repo.review.comments.count
+        Button {
+            repo.detailShowsReview = true
+            detailVisible = true
+        } label: {
+            HStack(spacing: theme.s1) {
+                Image(systemName: "sparkles").font(.system(size: theme.iconSize))
+                Text("Review")
+                if count > 0 { Text("\(count)").foregroundStyle(theme.textTertiary) }
+            }
+            .font(theme.small)
+            .foregroundStyle(active ? theme.accent : theme.textSecondary)
+            .padding(.horizontal, theme.s2)
+            .frame(height: 26)
+            .background(active ? theme.accentTint : hovering ? theme.hover : theme.fill, in: RoundedRectangle(cornerRadius: theme.radius))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .help("Review this branch")
+        .accessibilityLabel(count > 0 ? "Review, \(count) comments" : "Review")
+    }
+}
+
 private struct ReviewHeader: View {
     @Environment(\.theme) private var theme
     let repo: Repository
@@ -42,31 +84,36 @@ private struct ReviewHeader: View {
     @AppStorage(ReviewSettings.providerKey) private var provider = ReviewProvider.claudeCode
 
     var body: some View {
-        HStack(spacing: theme.s3) {
-            Text(repo.status.branch ?? "HEAD").foregroundStyle(theme.accent)
-            Text("against").foregroundStyle(theme.textTertiary)
-            Menu(review.base ?? "Base") {
-                ForEach(repo.branches.filter { !$0.isHead } + repo.remotes.flatMap(\.branches)) { branch in
-                    Button(branch.name) { review.base = branch.name }
+        // Two lines: the detail pane can be as narrow as 320 pt.
+        VStack(alignment: .leading, spacing: theme.s2) {
+            HStack(spacing: theme.s2) {
+                Text(repo.status.branch ?? "HEAD").foregroundStyle(theme.accent).lineLimit(1)
+                Text("against").foregroundStyle(theme.textTertiary)
+                Menu(review.base ?? "Base") {
+                    ForEach(repo.branches.filter { !$0.isHead } + repo.remotes.flatMap(\.branches)) { branch in
+                        Button(branch.name) { review.base = branch.name }
+                    }
                 }
+                .menuStyle(.borderlessButton).fixedSize()
+                .disabled(review.phase == .running)
             }
-            .menuStyle(.borderlessButton).fixedSize()
-            .disabled(review.phase == .running)
-            Spacer(minLength: 0)
-            if !review.appliedPaths.isEmpty {
-                TextButton(title: review.appliedTitles.count == 1 ? "Commit 1 Fix…" : "Commit \(review.appliedTitles.count) Fixes…") {
-                    Task { await review.commitFixes() }
+            HStack(spacing: theme.s3) {
+                ModelMenu(provider: $provider).id(provider)
+                Spacer(minLength: 0)
+                if !review.appliedPaths.isEmpty {
+                    TextButton(title: review.appliedTitles.count == 1 ? "Commit 1 Fix…" : "Commit \(review.appliedTitles.count) Fixes…") {
+                        Task { await review.commitFixes() }
+                    }
                 }
-            }
-            ModelMenu(provider: $provider).id(provider)
-            if review.phase == .running {
-                TextButton(title: "Cancel") { review.cancel() }
-            } else if review.phase != .idle {
-                TextButton(title: "Review Again") { review.run() }
+                if review.phase == .running {
+                    TextButton(title: "Cancel") { review.cancel() }
+                } else if review.phase != .idle {
+                    TextButton(title: "Review Again") { review.run() }
+                }
             }
         }
-        .padding(.horizontal, theme.s4)
-        .frame(height: 48)
+        .padding(.horizontal, theme.s6)
+        .padding(.bottom, theme.s3)
     }
 }
 
@@ -153,35 +200,25 @@ private struct Running: View {
     }
 }
 
+/// One column: the summary, then every file with comments, its diff carrying them under their lines.
 private struct Results: View {
     @Environment(\.theme) private var theme
-    @Bindable var review: ReviewModel
+    let review: ReviewModel
 
     var body: some View {
-        HStack(spacing: 0) {
-            ScrollView {
-                VStack(alignment: .leading, spacing: theme.s5) {
-                    Summary(review: review)
-                    VStack(alignment: .leading, spacing: 2) {
-                        ForEach(review.files, id: \.self) { path in
-                            FileRow(path: path, comments: review.comments(in: path), selected: review.selectedFile == path) {
-                                review.selectedFile = path
-                            }
-                        }
-                    }
-                }
-                .padding(theme.s4)
-            }
-            .frame(width: 300)
-            .background(theme.surface)
-
-            ScrollView {
-                if let path = review.selectedFile {
-                    FileReview(review: review, path: path).padding(theme.s6)
+        let commented = review.files.filter { !review.comments(in: $0).isEmpty }
+        let quiet = review.files.count - commented.count
+        ScrollView {
+            VStack(alignment: .leading, spacing: theme.s6) {
+                Summary(review: review)
+                ForEach(commented, id: \.self) { FileReview(review: review, path: $0) }
+                if quiet > 0 {
+                    Text(quiet == 1 ? "1 other file reviewed, nothing to say." : "\(quiet) other files reviewed, nothing to say.")
+                        .font(theme.small).foregroundStyle(theme.textTertiary)
                 }
             }
-            .frame(maxWidth: .infinity)
-            .background(theme.surfaceRaised)
+            .padding([.horizontal, .bottom], theme.s6)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 }
@@ -210,31 +247,6 @@ private struct Summary: View {
     }
 }
 
-private struct FileRow: View {
-    @Environment(\.theme) private var theme
-    let path: String
-    let comments: [ReviewComment]
-    let selected: Bool
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: theme.s2) {
-                Circle().fill(comments.map(\.severity).max().map { SeverityBadge.color($0, theme) } ?? .clear).frame(width: 6, height: 6)
-                Text((path as NSString).lastPathComponent).foregroundStyle(selected ? theme.textPrimary : theme.textSecondary).lineLimit(1)
-                Spacer(minLength: 0)
-                if !comments.isEmpty { Text("\(comments.count)").font(theme.small).foregroundStyle(theme.textTertiary) }
-            }
-            .padding(.horizontal, theme.s2)
-            .frame(height: theme.treeFileHeight)
-            .background(selected ? theme.fill : .clear, in: RoundedRectangle(cornerRadius: theme.radius))
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .help(path)
-    }
-}
-
 /// One file: its whole-file comments, then its diff against the review base with comments under their lines.
 private struct FileReview: View {
     @Environment(\.theme) private var theme
@@ -253,7 +265,7 @@ private struct FileReview: View {
                 }
             }
             ForEach(comments.filter(\.isFileLevel)) { NitCard(comment: $0, review: review) }
-            if let diff = review.fileDiff, diff.path == path {
+            if let diff = review.fileDiffs[path] {
                 DiffView(file: diff, accessory: { line in
                     let here = comments.filter { !$0.isFileLevel && $0.endLine == line.newLine && line.kind != .removed }
                     return here.isEmpty ? nil : AnyView(VStack(spacing: theme.s2) {

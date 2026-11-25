@@ -37,6 +37,7 @@ Short log of choices that are not obvious from the code.
 - The answer comes back as `structured_output` validated against a JSON schema (`--json-schema`), so there is no lenient JSON scraping.
 - Each comment carries a verbatim copy of its lines; it is re-anchored on that copy, falls back to a whole-file comment when it can't be found, and Apply refuses rather than guess. After an apply, the file's other comments are re-anchored on the new content.
 - Reviews live in memory only; a new review replaces the previous one.
+- The review opens in the detail pane from the Review button at the top right of the history, as one column (summary, then each file with comments, its diff carrying them). Picking a commit brings its detail back.
 - Providers are grouped by vendor, login before key: Anthropic (Claude Code CLI or API key), OpenAI (Codex CLI or API key), Google (API key only: Google moved personal-account logins from Gemini CLI to another tool, and Gemini CLI has neither a schema nor a read-only mode), Local (any OpenAI-compatible server: LM Studio, Ollama's `/v1`).
 - Login providers drive the vendor's CLI with its saved login, so no key is stored. Codex runs `codex exec --sandbox read-only --ignore-user-config --ephemeral --output-schema … --output-last-message …` with the prompt on stdin. Unlike Claude Code it has no per-file deny rules: the prompt asks it to stay away from secrets.
 - A missing CLI is installed from Settings with `brew install --cask claude-code|codex` (plain binaries, no password); sign-in opens Terminal through a throwaway `.command` file, so no Automation permission is needed. The status is checked again whenever the app becomes active.
@@ -67,7 +68,7 @@ Short log of choices that are not obvious from the code.
 - History list is an `NSTableView` (virtualized, fixed row height) whose cells host a reused SwiftUI row; the graph is drawn per row in a `Canvas`. 50k commits: first page on screen in ~0.12 s, full history in ~1.6 s (release build).
 - Avatars are local initials on a muted color derived from the email. No Gravatar: it would send every author's email hash to a third party.
 - Layout under pressure: the detail pane takes at most 55% of the space; secondary columns step aside (author name < 720 pt, avatar < 560 pt, date < 440 pt); the sidebar auto-hides below 900 pt.
-- Diffs: one file at a time (the selected one), files over 400 lines start folded. Syntax tinting covers keywords, strings and comments only.
+- Diffs: one file at a time (the selected one), files over 400 lines start folded. Syntax tinting covers keywords, strings and comments only. Split view gives each side exactly half the pane (long lines clip within their side), and row ids carry their hunk: offsets alone repeat across hunks and the lazy stack then drops a row.
 - App icon: `Assets/AppIcon.svg` → `scripts/make-icon.sh` → `AppIcon.icns`, set at runtime too so `swift run` shows it in the Dock.
 - `scripts/bundle.sh` builds `build/Fourchette.app`, ad-hoc signed. The SwiftPM resource bundle lives in `Contents/Resources` (`AppResources.bundle` looks there first) because codesign rejects extra files at the .app root.
 - Bundle id `ch.gabrieldovat.fourchette` (personal project).

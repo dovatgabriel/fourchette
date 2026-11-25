@@ -55,12 +55,14 @@ struct DiffView: View {
               }
               .padding(.leading, split ? theme.s3 : 92).padding(.vertical, theme.s1)
               if split {
-                ForEach(Array(SplitRow.pair(hunk.lines).enumerated()), id: \.offset) { _, row in
-                  SplitLine(row: row, path: file.path, sideWidth: max(320, viewport / 2))
+                // Row ids carry the hunk: bare offsets repeat across hunks and the lazy stack then drops a row.
+                ForEach(Array(SplitRow.pair(hunk.lines).enumerated()).map { (id: "\(h)-\($0.offset)", row: $0.element) }, id: \.id) { _, row in
+                  // Exactly half each, so the right column never runs past the pane; long lines clip inside their side.
+                  SplitLine(row: row, path: file.path, sideWidth: viewport / 2)
                   if let line = row.right, let extra = accessory?(line) { extra.frame(maxWidth: viewport, alignment: .leading) }
                 }
               } else {
-                ForEach(Array(hunk.lines.enumerated()), id: \.offset) { i, line in
+                ForEach(Array(hunk.lines.enumerated()).map { (id: "\(h)-\($0.offset)", index: $0.offset, line: $0.element) }, id: \.id) { _, i, line in
                   UnifiedLine(line: line, path: file.path, picked: picked[h]?.contains(i) == true)
                     .onTapGesture {
                       guard hunkAction != nil, line.kind == .added || line.kind == .removed else { return }

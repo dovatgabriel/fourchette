@@ -34,6 +34,7 @@ struct HistoryView: View {
                 .background(theme.hover, in: RoundedRectangle(cornerRadius: theme.radius))
                 Spacer(minLength: 0)
                 Text(countLabel).font(theme.small).foregroundStyle(theme.textTertiary)
+                ReviewButton(repo: repo)
             }
             .padding(.horizontal, theme.s4)
             .frame(height: 48)
