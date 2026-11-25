@@ -140,7 +140,8 @@ struct CommitTable: NSViewRepresentable {
 
         /// ↑/↓ change the selected commit even when focus is in the detail pane; text fields keep their arrows.
         private func handleArrow(_ event: NSEvent) -> Bool {
-            guard let table, let window = table.window, event.window === window,
+            // An open review keeps its arrows for scrolling; moving the selection would replace it with a commit.
+            guard !repo.detailShowsReview, let table, let window = table.window, event.window === window,
                   event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty,
                   !(window.firstResponder is NSTextView), !items.isEmpty else { return false }
             let delta: Int

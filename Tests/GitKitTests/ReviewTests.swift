@@ -64,6 +64,33 @@ import Testing
   }
 }
 
+@Suite struct ReviewCommentPlacementTests {
+  private func comment(_ line: Int) -> ReviewComment {
+    ReviewComment(
+      filePath: "f", startLine: line, endLine: line, severity: .bug, category: "logic", title: "\(line)", message: "m",
+      originalSnippet: "", suggestion: nil)
+  }
+
+  /// Changes around line 5 only: lines 4-6 shown, line 40 isn't.
+  @Test func commentsOffTheShownLinesGoOnTop() {
+    let diff = GitParse.diff(
+      """
+      diff --git a/f b/f
+      --- a/f
+      +++ b/f
+      @@ -4,3 +4,3 @@
+       four
+      -five
+      +FIVE
+       six
+
+      """)[0]
+    let comments = [comment(0), comment(5), comment(40)]
+    #expect(ReviewComment.outside(diff, comments).map(\.title) == ["0", "40"])
+    #expect(ReviewComment.outside(nil, comments).count == 3)
+  }
+}
+
 @Suite struct ReviewCommitSubjectTests {
   @Test func listsTheFixes() {
     #expect(ReviewComment.commitSubject(fixes: ["unlock on miss"], fixesBug: true) == "fix: unlock on miss")

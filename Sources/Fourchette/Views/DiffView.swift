@@ -12,6 +12,7 @@ struct DiffView: View {
   @Environment(\.theme) private var theme
   let file: FileDiff
   var hunkAction: HunkAction? = nil
+  var folds = true
   /// Extra content under a line of the new version, e.g. review comments.
   var accessory: ((DiffLine) -> AnyView?)? = nil
   @AppStorage("diffSplit") private var split = false
@@ -40,7 +41,7 @@ struct DiffView: View {
         note("Binary file")
       } else if file.hunks.isEmpty {
         note(file.change.kind == .renamed ? "Renamed without changes" : "No content changes")
-      } else if lineCount > Self.foldThreshold && !expanded {
+      } else if folds && lineCount > Self.foldThreshold && !expanded {
         VStack(alignment: .leading, spacing: theme.s2) {
           note("Large diff · \(lineCount.formatted()) lines")
           TextButton(title: "Show diff") { withAnimation(theme.appear) { expanded = true } }

@@ -264,9 +264,10 @@ private struct FileReview: View {
                     TextButton(title: "Apply All (\(applicable))") { review.applyAll(in: path) }
                 }
             }
-            ForEach(comments.filter(\.isFileLevel)) { NitCard(comment: $0, review: review) }
+            ForEach(ReviewComment.outside(review.fileDiffs[path], comments)) { NitCard(comment: $0, review: review) }
             if let diff = review.fileDiffs[path] {
-                DiffView(file: diff, accessory: { line in
+                // Never folded here: a folded diff would hide its comments behind "Show diff".
+                DiffView(file: diff, folds: false, accessory: { line in
                     let here = comments.filter { !$0.isFileLevel && $0.endLine == line.newLine && line.kind != .removed }
                     return here.isEmpty ? nil : AnyView(VStack(spacing: theme.s2) {
                         ForEach(here) { NitCard(comment: $0, review: review) }

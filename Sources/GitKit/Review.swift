@@ -56,6 +56,16 @@ extension ReviewComment {
   }
 }
 
+extension ReviewComment {
+  /// Comments a diff can't carry under one of its lines: whole-file ones, and ones whose last line it doesn't show
+  /// (the model sees whole files, the diff only the changes and a little context). No diff: all of them.
+  public static func outside(_ diff: FileDiff?, _ comments: [ReviewComment]) -> [ReviewComment] {
+    guard let diff else { return comments }
+    let shown = Set(diff.hunks.flatMap { $0.lines.compactMap(\.newLine) })
+    return comments.filter { $0.isFileLevel || !shown.contains($0.endLine) }
+  }
+}
+
 public struct ReviewResult: Hashable, Sendable {
   public let summary: String
   public var comments: [ReviewComment]
