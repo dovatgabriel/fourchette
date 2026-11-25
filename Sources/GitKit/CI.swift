@@ -159,7 +159,10 @@ public actor CIClient {
   public func pipeline(for sha: String) async throws -> CIPipeline? {
     switch provider {
     case .github:
-      return try CIParse.githubChecks(try await api("repos/\(project)/commits/\(sha)/check-runs?per_page=100"))
+      // A job that `needs` another only becomes a check run once queued; its workflow run stays in progress meanwhile.
+      async let checks = api("repos/\(project)/commits/\(sha)/check-runs?per_page=100")
+      async let workflows = api("repos/\(project)/actions/runs?head_sha=\(sha)&per_page=100")
+      return try CIParse.githubChecks(try await checks, workflows: try await workflows)
     case .gitlab:
       guard let pipeline = try CIParse.gitlabPipelines(try await api("projects/\(encodedProject)/pipelines?sha=\(sha)&per_page=1")).first
       else { return nil }
@@ -259,15 +262,28 @@ enum CIParse {
     let checkRuns: [Run]
   }
 
-  static func githubChecks(_ data: Data) throws -> CIPipeline? {
-    let runs = try decode(GithubChecks.self, data).checkRuns
-    guard !runs.isEmpty else { return nil }
+  private struct GithubWorkflowRuns: Decodable {
+    struct Run: Decodable {
+      let status: String
+      let conclusion: String?
+    }
+    let workflowRuns: [Run]
+  }
+
+  /// Check runs in start order, rolled up with the workflow runs so a workflow between two jobs still counts as running.
+  static func githubChecks(_ checks: Data, workflows: Data) throws -> CIPipeline? {
+    let runs = try decode(GithubChecks.self, checks).checkRuns
+    let workflowStatuses = try decode(GithubWorkflowRuns.self, workflows).workflowRuns.map {
+      CIStatus.github(status: $0.status, conclusion: $0.conclusion)
+    }
+    guard !runs.isEmpty || !workflowStatuses.isEmpty else { return nil }
     let jobs = runs.map {
       CIJob(
         id: String($0.id), name: $0.name, stage: nil, status: .github(status: $0.status, conclusion: $0.conclusion),
         url: $0.htmlUrl, startedAt: $0.startedAt, finishedAt: $0.completedAt, isManaged: $0.app?.slug == "github-actions")
     }
-    return CIPipeline(status: jobs.map(\.status).max() ?? .skipped, url: nil, jobs: jobs)
+    .sorted { ($0.startedAt ?? .distantFuture) < ($1.startedAt ?? .distantFuture) }
+    return CIPipeline(status: (jobs.map(\.status) + workflowStatuses).max() ?? .skipped, url: nil, jobs: jobs)
   }
 
   private struct GithubPull: Decodable {

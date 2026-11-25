@@ -27,12 +27,32 @@ import Testing
          "started_at": null, "completed_at": null, "app": {"slug": "codecov"}}
       ]}
       """
-    let pipeline = try #require(try CIParse.githubChecks(Data(json.utf8)))
+    let pipeline = try #require(try CIParse.githubChecks(Data(json.utf8), workflows: Self.noWorkflows))
+    // Started jobs first, in start order; never-started ones last.
     #expect(pipeline.jobs.map(\.status) == [.success, .running, .failed])
     #expect(pipeline.status == .failed)
     #expect(pipeline.jobs[0].duration == 70)
     #expect(pipeline.jobs.map(\.isManaged) == [true, true, false])
-    #expect(try CIParse.githubChecks(Data(#"{"total_count": 0, "check_runs": []}"#.utf8)) == nil)
+    #expect(try CIParse.githubChecks(Data(#"{"total_count": 0, "check_runs": []}"#.utf8), workflows: Self.noWorkflows) == nil)
+  }
+
+  private static let noWorkflows = Data(#"{"total_count": 0, "workflow_runs": []}"#.utf8)
+
+  /// Job A finished, job B (`needs: A`) not created yet: the workflow run is what says it isn't over.
+  @Test func githubWorkflowBetweenTwoJobsIsStillRunning() throws {
+    let checks = """
+      {"total_count": 1, "check_runs": [
+        {"id": 1, "name": "build", "status": "completed", "conclusion": "success", "html_url": null,
+         "started_at": "2026-11-25T21:16:20Z", "completed_at": "2026-11-25T21:17:30Z", "app": {"slug": "github-actions"}}]}
+      """
+    let workflows = #"{"total_count": 1, "workflow_runs": [{"status": "in_progress", "conclusion": null}]}"#
+    let pipeline = try #require(try CIParse.githubChecks(Data(checks.utf8), workflows: Data(workflows.utf8)))
+    #expect(pipeline.status == .running && pipeline.status.isActive)
+
+    // Pushed seconds ago: the workflow is queued before any job exists.
+    let queued = #"{"total_count": 1, "workflow_runs": [{"status": "queued", "conclusion": null}]}"#
+    let empty = Data(#"{"total_count": 0, "check_runs": []}"#.utf8)
+    #expect(try CIParse.githubChecks(empty, workflows: Data(queued.utf8))?.status == .pending)
   }
 
   @Test func githubPulls() throws {
