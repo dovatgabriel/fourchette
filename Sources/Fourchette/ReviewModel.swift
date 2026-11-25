@@ -123,8 +123,10 @@ final class ReviewModel {
     let content = try String(contentsOf: url, encoding: .utf8)
     let updated = try ReviewAnchoring.apply(comment, to: content)
     try updated.write(to: url, atomically: true, encoding: .utf8)
-    result?.comments.removeAll { $0.id == comment.id }
-    result?.comments = comments.map { $0.filePath == comment.filePath ? ReviewAnchoring.anchor($0, in: updated) : $0 }
+    // Built before assigning: reading `comments` inside the `result?.comments` write is an exclusivity violation.
+    let remaining = comments.filter { $0.id != comment.id }
+      .map { $0.filePath == comment.filePath ? ReviewAnchoring.anchor($0, in: updated) : $0 }
+    result?.comments = remaining
     appliedTitles.append(comment.title.isEmpty ? comment.message : comment.title)
     appliedPaths.insert(comment.filePath)
     appliedBug = appliedBug || comment.severity == .bug
