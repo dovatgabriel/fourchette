@@ -190,11 +190,13 @@ private struct FileReview: View {
     var body: some View {
         let comments = review.comments(in: path)
         VStack(alignment: .leading, spacing: theme.s4) {
-            HStack {
-                Text(path).font(theme.code).foregroundStyle(theme.textSecondary).lineLimit(1).truncationMode(.head)
-                Spacer(minLength: 0)
-                let applicable = comments.filter(\.canApply).count
-                if applicable > 1 { TextButton(title: "Apply All (\(applicable))") { review.applyAll(in: path) } }
+            // The diff below names the file; this row only carries the bulk action.
+            let applicable = comments.filter(\.canApply).count
+            if applicable > 1 {
+                HStack {
+                    Spacer(minLength: 0)
+                    TextButton(title: "Apply All (\(applicable))") { review.applyAll(in: path) }
+                }
             }
             ForEach(comments.filter(\.isFileLevel)) { NitCard(comment: $0, review: review) }
             if let diff = review.fileDiff, diff.path == path {
@@ -202,7 +204,7 @@ private struct FileReview: View {
                     let here = comments.filter { !$0.isFileLevel && $0.endLine == line.newLine && line.kind != .removed }
                     return here.isEmpty ? nil : AnyView(VStack(spacing: theme.s2) {
                         ForEach(here) { NitCard(comment: $0, review: review) }
-                    }.padding(theme.s2))
+                    }.padding(.vertical, theme.s3).padding(.horizontal, theme.s4))
                 })
             }
         }
@@ -220,30 +222,31 @@ struct NitCard: View {
         VStack(alignment: .leading, spacing: theme.s2) {
             HStack(spacing: theme.s2) {
                 SeverityBadge(severity: comment.severity)
-                Text(comment.title.isEmpty ? comment.category : comment.title).foregroundStyle(theme.textPrimary)
-                Spacer(minLength: 0)
+                Text(comment.title.isEmpty ? comment.category : comment.title).foregroundStyle(theme.textPrimary).lineLimit(2)
+                Spacer(minLength: theme.s2)
                 Text(comment.isFileLevel ? "whole file" : comment.startLine == comment.endLine ? "line \(comment.startLine)" : "lines \(comment.startLine)–\(comment.endLine)")
                     .font(theme.small).foregroundStyle(theme.textTertiary)
+                InlineIconButton(symbol: "xmark", label: "Dismiss") { review.dismiss(comment) }
+                if comment.canApply {
+                    InlineIconButton(symbol: "checkmark", label: "Apply Suggestion") { review.apply(comment) }
+                }
             }
             Text(comment.message).foregroundStyle(theme.textSecondary).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
             if let suggestion = comment.suggestion {
-                SuggestionPreview(original: comment.originalSnippet, suggestion: suggestion)
+                SuggestionPreview(original: comment.originalSnippet, suggestion: suggestion, path: comment.filePath)
             }
-            HStack(spacing: theme.s3) {
-                Spacer(minLength: 0)
-                Button("Dismiss") { review.dismiss(comment) }.buttonStyle(.plain).foregroundStyle(theme.textTertiary)
-                if comment.canApply {
-                    Button("Apply") { review.apply(comment) }.buttonStyle(.plain).foregroundStyle(theme.accent)
-                }
-            }
-            .font(theme.small)
         }
         .padding(theme.s3)
+        .padding(.leading, theme.s1)
         .frame(maxWidth: Self.maxWidth, alignment: .leading)
-        .background(theme.surface, in: RoundedRectangle(cornerRadius: theme.radius))
-        .overlay(alignment: .leading) {
-            RoundedRectangle(cornerRadius: 1).fill(SeverityBadge.color(comment.severity, theme)).frame(width: 2).padding(.vertical, theme.s2)
+        .background(theme.surfaceRaised, in: RoundedRectangle(cornerRadius: theme.radius))
+        .overlay {
+            RoundedRectangle(cornerRadius: theme.radius).strokeBorder(theme.fill, lineWidth: 1)
         }
+        .overlay(alignment: .leading) {
+            RoundedRectangle(cornerRadius: 1).fill(SeverityBadge.color(comment.severity, theme)).frame(width: 3).padding(.vertical, theme.s2)
+        }
+        .shadow(color: .black.opacity(0.18), radius: 6, y: 2)
     }
 }
 
@@ -251,6 +254,7 @@ private struct SuggestionPreview: View {
     @Environment(\.theme) private var theme
     let original: String
     let suggestion: String
+    let path: String
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -274,7 +278,7 @@ private struct SuggestionPreview: View {
     private func row(_ sign: String, _ text: String, _ background: Color, _ signColor: Color) -> some View {
         HStack(spacing: theme.s2) {
             Text(sign).foregroundStyle(signColor)
-            Text(text).foregroundStyle(theme.textPrimary).textSelection(.enabled)
+            Highlighter.text(text, path: path, theme: theme).textSelection(.enabled)
             Spacer(minLength: 0)
         }
         .padding(.horizontal, theme.s2)
