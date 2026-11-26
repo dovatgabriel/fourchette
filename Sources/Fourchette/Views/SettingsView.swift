@@ -28,6 +28,8 @@ struct SettingsView: View {
 /// One tile per vendor, then login or API key, then the model, key or server address, and where the code goes.
 private struct ReviewSettingsSection: View {
     @AppStorage(ReviewSettings.providerKey) private var provider = ReviewProvider.claudeCode
+    @AppStorage(ReviewSettings.skillKey) private var skill = ""
+    @State private var skills: [ReviewSkills.Skill] = []
     @State private var model = ""
     @State private var key = ""
     @State private var address = ""
@@ -72,9 +74,17 @@ private struct ReviewSettingsSection: View {
                     .onChange(of: address) { UserDefaults.standard.set(address, forKey: ReviewSettings.baseURLKey(provider)) }
                 if let localError { Text(localError).font(.callout).foregroundStyle(.secondary) }
             }
+            Picker("Review skill", selection: $skill) {
+                Text("None").tag("")
+                ForEach(skills, id: \.file) { Text($0.name).tag($0.file.path) }
+                if !skill.isEmpty, !skills.contains(where: { $0.file.path == skill }) { Text("Missing skill").tag(skill) }
+            }
+            Text("Added to the project's CLAUDE.md, AGENTS.md and review skills, which every review follows.")
+                .font(.callout).foregroundStyle(.secondary)
             Text(provider.privacyNote).font(.callout).foregroundStyle(.secondary)
         }
         .task(id: provider) { await load() }
+        .task { skills = ReviewSkills.personal() }
     }
 
     /// The provider's models, plus a saved one the list no longer has so the picker never shows a blank.

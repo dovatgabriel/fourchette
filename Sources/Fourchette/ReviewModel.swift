@@ -59,12 +59,13 @@ final class ReviewModel {
       phase = .failed(problem.localizedDescription)
       return
     }
+    let skill = ReviewSettings.skill
     runningWith = "\(model) · \(ReviewSettings.provider.displayName)"
     phase = .running
     startedAt = .now
     task = Task {
       do {
-        let context = try await repo.client.reviewContext(base: base)
+        let context = try await repo.client.reviewContext(base: base, skill: skill)
         let result = try await reviewer.review(context, in: repo.root, model: model)
         guard !Task.isCancelled else { return }
         finish(result, context: context)

@@ -12,6 +12,13 @@ enum ReviewSettings {
     set { UserDefaults.standard.set(newValue.rawValue, forKey: providerKey) }
   }
 
+  static let skillKey = "reviewSkill"
+
+  /// A personal or plugin review skill (its SKILL.md path) applied on top of the project's own, nil for none.
+  static var skill: URL? {
+    UserDefaults.standard.string(forKey: skillKey).flatMap { $0.isEmpty ? nil : URL(fileURLWithPath: $0) }
+  }
+
   static func modelKey(_ provider: ReviewProvider) -> String { "reviewModel.\(provider.rawValue)" }
   static func baseURLKey(_ provider: ReviewProvider) -> String { "reviewBaseURL.\(provider.rawValue)" }
 

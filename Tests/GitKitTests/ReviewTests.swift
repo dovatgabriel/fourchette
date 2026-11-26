@@ -124,7 +124,7 @@ import Testing
     let big = FileDiff(change: FileChange(path: "b", oldPath: nil, kind: .modified), isBinary: false, hunks: [])
     let context = ReviewContext(
       branch: "feat", base: "main", baseCommit: "x", diffs: [big, small],
-      contents: ["a": "x\ny", "b": String(repeating: "z", count: ReviewContext.maxFileChars + 1)], recentCommits: [], readme: nil)
+      contents: ["a": "x\ny", "b": String(repeating: "z", count: ReviewContext.maxFileChars + 1)], recentCommits: [], readme: nil, rules: nil)
     #expect(ReviewPrompt.withinBudget(context).map(\.path) == ["a"])
     #expect(ReviewPrompt.user(context).contains("### a\n    1 | x\n    2 | y"))
   }
@@ -155,6 +155,33 @@ import Testing
     #expect(!ReviewPrompt.user(context).contains("secret"))
   }
 
+  @Test func readsProjectRulesAndSkills() async throws {
+    #expect(try await client.reviewContext(base: "main").rules == nil)
+    let root = client.root
+    try write("No throw.\n", to: root.appendingPathComponent("CLAUDE.md"))
+    try write("---\npaths: src\n---\nSmall functions.\n", to: root.appendingPathComponent(".claude/rules/style.md"))
+    try write("Check errors.\n", to: root.appendingPathComponent(".claude/skills/team-review/SKILL.md"))
+    try write("Unrelated.\n", to: root.appendingPathComponent(".claude/skills/deploy/SKILL.md"))
+    let picked = FileManager.default.temporaryDirectory.appendingPathComponent("lean-review-\(UUID())/SKILL.md")
+    try write("Be lean.\n", to: picked)
+    let context = try await client.reviewContext(base: "main", skill: picked)
+    #expect(
+      context.rules == """
+        ### CLAUDE.md
+        No throw.
+
+        ### .claude/rules/style.md
+        Small functions.
+
+        ### .claude/skills/team-review/SKILL.md
+        Check errors.
+
+        ### review skill \(picked.deletingLastPathComponent().lastPathComponent)
+        Be lean.
+        """)
+    #expect(ReviewPrompt.user(context).contains("## Project rules and review skills\n\n### CLAUDE.md\nNo throw."))
+  }
+
   @Test func emptyWhenNothingChanged() async throws {
     _ = try await client.run(["checkout", "--quiet", "--", "docs.md"])
     try await client.checkout(branch: "main")
@@ -166,7 +193,7 @@ import Testing
   private static let context = ReviewContext(
     branch: "feat", base: "main", baseCommit: "x",
     diffs: [FileDiff(change: FileChange(path: "f.swift", oldPath: nil, kind: .modified), isBinary: false, hunks: [])],
-    contents: ["f.swift": "a\nlet x = 1\nb\n"], recentCommits: [], readme: nil)
+    contents: ["f.swift": "a\nlet x = 1\nb\n"], recentCommits: [], readme: nil, rules: nil)
 
   private func envelope(_ fields: String) -> Data { Data("{\"type\":\"result\",\(fields)}".utf8) }
 
@@ -232,7 +259,7 @@ import Testing
   private static let context = ReviewContext(
     branch: "feat", base: "main", baseCommit: "x",
     diffs: [FileDiff(change: FileChange(path: "f.swift", oldPath: nil, kind: .modified), isBinary: false, hunks: [])],
-    contents: ["f.swift": "a\nlet x = 1\nb\n"], recentCommits: [], readme: nil)
+    contents: ["f.swift": "a\nlet x = 1\nb\n"], recentCommits: [], readme: nil, rules: nil)
   private static let answer =
     #"{"summary":"s","comments":[{"filePath":"f.swift","startLine":2,"endLine":2,"severity":"BUG","category":"logic","title":"t","message":"m","originalSnippet":"let x = 1","suggestion":"let x = 2"}]}"#
 
@@ -340,7 +367,7 @@ import Testing
   private static let context = ReviewContext(
     branch: "feat", base: "main", baseCommit: "x",
     diffs: [FileDiff(change: FileChange(path: "f.swift", oldPath: nil, kind: .modified), isBinary: false, hunks: [])],
-    contents: ["f.swift": "a\nlet x = 1\nb\n"], recentCommits: [], readme: nil)
+    contents: ["f.swift": "a\nlet x = 1\nb\n"], recentCommits: [], readme: nil, rules: nil)
 
   /// A stand-in `codex` that records its arguments and stdin, then writes the answer where `-o` points.
   private func fakeCodex(exitCode: Int = 0, stderr: String = "") throws -> URL {
@@ -384,5 +411,28 @@ import Testing
       try await CodexReviewer(toolPath: signedOut.appendingPathComponent("codex").path).review(Self.context, in: signedOut, model: "")
     }
     #expect(CodexReviewer.failure("boom\nmodel overloaded") == .failed("boom model overloaded"))
+  }
+}
+
+private func write(_ text: String, to file: URL) throws {
+  try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+  try text.write(to: file, atomically: true, encoding: .utf8)
+}
+
+@Suite struct ReviewSkillsTests {
+  @Test func listsPersonalAndEnabledPluginReviewSkills() throws {
+    let home = FileManager.default.temporaryDirectory.appendingPathComponent("home-\(UUID())")
+    defer { try? FileManager.default.removeItem(at: home) }
+    let claude = home.appendingPathComponent(".claude")
+    let on = home.appendingPathComponent("cache/lean"), off = home.appendingPathComponent("cache/off")
+    try write("x", to: claude.appendingPathComponent("skills/my-review/SKILL.md"))
+    try write("x", to: claude.appendingPathComponent("skills/commit/SKILL.md"))
+    try write("x", to: on.appendingPathComponent("skills/lean-review/SKILL.md"))
+    try write("x", to: off.appendingPathComponent("skills/off-review/SKILL.md"))
+    try write(
+      #"{"plugins":{"lean@market":[{"installPath":"\#(on.path)"}],"off@market":[{"installPath":"\#(off.path)"}]}}"#,
+      to: claude.appendingPathComponent("plugins/installed_plugins.json"))
+    try write(#"{"enabledPlugins":{"off@market":false},"model":"opus"}"#, to: claude.appendingPathComponent("settings.json"))
+    #expect(ReviewSkills.personal(home: home).map(\.name) == ["my-review", "lean:lean-review"])
   }
 }
