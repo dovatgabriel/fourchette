@@ -13,7 +13,7 @@ struct SettingsView: View {
         Form {
             ReviewSettingsSection()
             Section("Continuous Integration") {
-                Toggle("Show pipelines, pull/merge requests and issues", isOn: $model.ciEnabled)
+                Toggle("Show pipelines and pull/merge requests", isOn: $model.ciEnabled)
                 Text("Uses the gh (GitHub) or glab (GitLab) command-line tool you're logged into; no token is stored. Checks every 10 seconds while a pipeline runs, every minute otherwise, and not while Fourchette is in the background.")
                     .font(.callout).foregroundStyle(.secondary)
             }

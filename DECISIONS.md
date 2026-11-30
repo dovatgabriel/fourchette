@@ -47,7 +47,7 @@ Short log of choices that are not obvious from the code.
 - Vendor marks are Simple Icons SVGs (CC0) rendered by `NSImage` as template images; Local uses a system symbol.
 
 ## Pull requests & issues
-- Two sidebar entries next to All Commits, shown only when CI is on: same `gh` / `glab` login, same opt-in, same client.
+- Two sidebar entries under Local Changes and All Commits, shown whenever the remote is on GitHub / GitLab and its CLI is installed, CI on or off: they reuse the CLI login and spawn nothing until opened.
 - Lists and details: `gh pr|issue list/view --json` on GitHub, the REST API through `glab api` on GitLab (system notes dropped). Actions go through the CLI subcommands (`comment`/`note`, `close`, `reopen`, `merge`, `ready`/`update --draft`, `review`/`approve`, `checkout`, `issue create`).
 - Loaded on demand and after each action, never polled. 100 most recently updated items per list.
 - A request's diff comes from `gh pr diff` / `glab mr diff --raw` and goes through the same parser and `DiffView` as commits.

@@ -16,9 +16,11 @@ struct SidebarView: View {
                     SidebarRow(title: "All Commits", symbol: "list.bullet", selected: repo.sidebar == .allCommits) {
                         repo.sidebar = .allCommits
                     }
-                    if let ci = repo.ci {
-                        SidebarRow(title: ci.requestNoun, symbol: "arrow.triangle.pull", count: ci.changeRequests.count,
+                    if let pulls = repo.pullRequests {
+                        SidebarRow(title: pulls.client.provider.requestNoun, symbol: "arrow.triangle.pull", count: repo.ci?.changeRequests.count,
                                    selected: repo.sidebar == .pullRequests) { repo.sidebar = .pullRequests }
+                    }
+                    if repo.issues != nil {
                         SidebarRow(title: "Issues", symbol: "smallcircle.filled.circle", selected: repo.sidebar == .issues) {
                             repo.sidebar = .issues
                         }

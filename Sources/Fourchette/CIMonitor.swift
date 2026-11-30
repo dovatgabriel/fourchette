@@ -28,11 +28,15 @@ final class CIMonitor {
 
   /// A monitor for the repository's `origin` (or first) remote, nil when it isn't on a supported host or the CLI is missing.
   static func make(for git: GitClient) async -> CIMonitor? {
+    await client(for: git).map(CIMonitor.init)
+  }
+
+  static func client(for git: GitClient) async -> CIClient? {
     do {
       let remotes = try await git.remoteNames()
       guard let remote = remotes.contains("origin") ? "origin" : remotes.first else { return nil }
       let url = try await git.string(["remote", "get-url", remote]).trimmingCharacters(in: .whitespacesAndNewlines)
-      return CIClient.detect(remoteURL: url, root: git.root).map(CIMonitor.init)
+      return CIClient.detect(remoteURL: url, root: git.root)
     } catch {
       NSLog("ci: no remote to follow: \(error.localizedDescription)")
       return nil

@@ -66,7 +66,7 @@ final class Repository: Identifiable {
   var inspectedFile: InspectedFile?
   /// Pipelines and pull/merge requests, when the remote is on GitHub or GitLab and its CLI is installed.
   private(set) var ci: CIMonitor?
-  /// Shown with CI: they use the same CLI login and the same opt-in.
+  /// Whenever the remote is on GitHub or GitLab and its CLI is installed; nothing loads until their tab is opened.
   private(set) var pullRequests: ForgeModel?
   private(set) var issues: ForgeModel?
   @ObservationIgnored private(set) lazy var review = ReviewModel(repo: self)
@@ -93,6 +93,7 @@ final class Repository: Identifiable {
     await repo.refreshStatus()
     repo.reloadHistory()
     await repo.startWatching()
+    await repo.startForge()
     return repo
   }
 
@@ -162,20 +163,21 @@ final class Repository: Identifiable {
     guard enabled else {
       ci?.stop()
       ci = nil
-      pullRequests = nil
-      issues = nil
-      if sidebar == .pullRequests || sidebar == .issues { sidebar = .allCommits }
       return
     }
     guard ci == nil, let monitor = await CIMonitor.make(for: client), ci == nil else { return }
     ci = monitor
-    let report: (String) -> Void = { [weak self] in self?.error = $0 }
-    pullRequests = ForgeModel(kind: .pullRequest, client: monitor.client, report: report)
-    issues = ForgeModel(kind: .issue, client: monitor.client, report: report)
     refreshCI()
   }
 
   func refreshCI() { ci?.refresh() }
+
+  private func startForge() async {
+    guard let client = await CIMonitor.client(for: client) else { return }
+    let report: (String) -> Void = { [weak self] in self?.error = $0 }
+    pullRequests = ForgeModel(kind: .pullRequest, client: client, report: report)
+    issues = ForgeModel(kind: .issue, client: client, report: report)
+  }
 
   /// The model behind the selected Pull Requests or Issues entry.
   var forge: ForgeModel? {
