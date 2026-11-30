@@ -1,4 +1,3 @@
-import AppKit
 import GitKit
 import SwiftUI
 
@@ -23,13 +22,6 @@ struct SidebarView: View {
                     if repo.issues != nil {
                         SidebarRow(title: "Issues", symbol: "smallcircle.filled.circle", selected: repo.sidebar == .issues) {
                             repo.sidebar = .issues
-                        }
-                    }
-                }
-                if let ci = repo.ci, !ci.changeRequests.isEmpty {
-                    Section(title: ci.requestNoun) {
-                        ForEach(ci.changeRequests) { request in
-                            ChangeRequestRow(repo: repo, ci: ci, request: request)
                         }
                     }
                 }
@@ -146,34 +138,6 @@ private struct RefRow: View {
             } else if let tag {
                 MenuItems(items: RefMenus.tag(tag, repo: repo))
             }
-        }
-    }
-}
-
-/// An open pull/merge request. Its head commit gets selected when it's in the local history, otherwise it opens in the browser.
-private struct ChangeRequestRow: View {
-    let repo: Repository
-    let ci: CIMonitor
-    let request: ChangeRequest
-
-    var body: some View {
-        SidebarRow(title: "\(ci.numberPrefix)\(request.number) \(request.title)", symbol: request.isDraft ? "circle.dashed" : "arrow.triangle.pull",
-                   ci: ci.status(of: request.sha),
-                   selected: repo.sidebar == .ref(sha: request.sha, name: request.branch)) {
-            if repo.index(of: request.sha) != nil {
-                repo.sidebar = .ref(sha: request.sha, name: request.branch)
-                repo.selectedSHA = request.sha
-            } else if let url = request.url {
-                NSWorkspace.shared.open(url)
-            }
-        }
-        .help("\(request.branch)\(repo.index(of: request.sha) == nil ? " · not fetched, opens in the browser" : "")")
-        .contextMenu {
-            Button("Show in \(ci.requestNoun)") {
-                repo.sidebar = .pullRequests
-                repo.pullRequests?.selected = request.number
-            }
-            if let url = request.url { Button("Open in Browser") { NSWorkspace.shared.open(url) } }
         }
     }
 }

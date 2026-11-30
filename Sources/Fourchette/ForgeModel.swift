@@ -21,12 +21,15 @@ final class ForgeModel {
   var selected: Int? {
     didSet {
       guard selected != oldValue else { return }
-      files = []
+      files = nil
       loadDetail()
     }
   }
   private(set) var detail: ForgeDetail?
-  private(set) var files: [FileDiff] = []
+  /// Why the selected item or its files couldn't be loaded, shown in the detail pane instead of a spinner.
+  private(set) var detailFailure: String?
+  /// nil until the selected request's diff has loaded.
+  private(set) var files: [FileDiff]?
   var selectedFile: String?
   /// The comment being written, kept per model so switching tabs doesn't lose it.
   var draft = ""
@@ -70,6 +73,7 @@ final class ForgeModel {
 
   private func loadDetail() {
     detailTask?.cancel()
+    detailFailure = nil
     guard let number = selected else {
       detail = nil
       return
@@ -79,20 +83,20 @@ final class ForgeModel {
         let d = try await client.detail(kind, number: number)
         if !Task.isCancelled { detail = d }
       } catch {
-        if !Task.isCancelled { failure = error.localizedDescription }
+        if !Task.isCancelled { detailFailure = error.localizedDescription }
       }
     }
   }
 
   func loadFiles() async {
-    guard kind == .pullRequest, let number = selected, files.isEmpty else { return }
+    guard kind == .pullRequest, let number = selected, files == nil else { return }
     do {
       let f = try await client.diff(ofRequest: number)
       guard selected == number else { return }
       files = f
       selectedFile = f.first?.path
     } catch {
-      failure = error.localizedDescription
+      if selected == number { detailFailure = error.localizedDescription }
     }
   }
 

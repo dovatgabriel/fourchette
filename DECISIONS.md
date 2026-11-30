@@ -36,6 +36,7 @@ Short log of choices that are not obvious from the code.
 - Runs `claude -p` so the user's Claude login is used and no key is stored. Isolated from the user's own Claude setup: `--setting-sources ""` (no hooks, plugins or CLAUDE.md), `--strict-mcp-config`, `--system-prompt` replaced, tools limited to Read/Grep/Glob with Read deny rules on secret files, no saved session. `--bare` is not an option: it never reads the claude.ai login.
 - The answer comes back as `structured_output` validated against a JSON schema (`--json-schema`), so there is no lenient JSON scraping.
 - Each comment carries a verbatim copy of its lines; it is re-anchored on that copy, falls back to a whole-file comment when it can't be found, and Apply refuses rather than guess. After an apply, the file's other comments are re-anchored on the new content.
+- Symlinked files are never read for a review: the target may be a secret outside the repository, and applying a suggestion would replace the link with a plain file.
 - Reviews live in memory only; a new review replaces the previous one.
 - The review opens in the detail pane from the Review button at the top right of the history, as one column (summary, then each file with comments, its diff carrying them). Picking a commit brings its detail back.
 - Providers are grouped by vendor, login before key: Anthropic (Claude Code CLI or API key), OpenAI (Codex CLI or API key), Google (API key only: Google moved personal-account logins from Gemini CLI to another tool, and Gemini CLI has neither a schema nor a read-only mode), Local (any OpenAI-compatible server: LM Studio, Ollama's `/v1`).
@@ -49,7 +50,7 @@ Short log of choices that are not obvious from the code.
 ## Pull requests & issues
 - Two sidebar entries under Local Changes and All Commits, shown whenever the remote is on GitHub / GitLab and its CLI is installed, CI on or off: they reuse the CLI login and spawn nothing until opened.
 - Lists and details: `gh pr|issue list/view --json` on GitHub, the REST API through `glab api` on GitLab (system notes dropped). Actions go through the CLI subcommands (`comment`/`note`, `close`, `reopen`, `merge`, `ready`/`update --draft`, `review`/`approve`, `checkout`, `issue create`).
-- Loaded on demand and after each action, never polled. 100 most recently updated items per list.
+- Loaded on demand and after each action, never polled. 100 most recently updated items per list. The open requests' check badges come from the same listing when CI is on; the sidebar lists them only in the tab.
 - A request's diff comes from `gh pr diff` / `glab mr diff --raw` and goes through the same parser and `DiffView` as commits.
 - Merge and close ask first; GitLab merges with `--auto-merge=false` so it merges now instead of waiting on the pipeline. GitLab has no "request changes": only approve/revoke.
 - Comment bodies render inline markdown only. Inline review threads, label/assignee editing and creating requests are left to the browser.

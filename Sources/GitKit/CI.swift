@@ -60,19 +60,6 @@ public struct CIPipeline: Hashable, Sendable {
   public let jobs: [CIJob]
 }
 
-/// A GitHub pull request or a GitLab merge request.
-public struct ChangeRequest: Identifiable, Hashable, Sendable {
-  public var id: Int { number }
-  public let number: Int
-  public let title: String
-  public let branch: String
-  public let sha: String
-  public let url: URL?
-  public let isDraft: Bool
-  /// Rollup of the head commit's checks when the listing provides it (GitHub), nil otherwise.
-  public let status: CIStatus?
-}
-
 public enum CIError: Error, LocalizedError, Equatable {
   case commandFailed(tool: String, stderr: String)
   case unreadable(String)
@@ -173,16 +160,6 @@ public actor CIClient {
     switch provider {
     case .github: try CIParse.githubRecentStatuses(try await api("repos/\(project)/actions/runs?per_page=100"))
     case .gitlab: try CIParse.gitlabRecentStatuses(try await api("projects/\(encodedProject)/pipelines?per_page=100"))
-    }
-  }
-
-  public func changeRequests() async throws -> [ChangeRequest] {
-    switch provider {
-    case .github:
-      return try CIParse.githubPulls(
-        try await run(["pr", "list", "--repo", "\(host)/\(project)", "--json", "number,title,headRefName,headRefOid,url,isDraft,statusCheckRollup", "--limit", "50"]))
-    case .gitlab:
-      return try CIParse.gitlabMerges(try await api("projects/\(encodedProject)/merge_requests?state=opened&per_page=50"))
     }
   }
 
@@ -300,40 +277,6 @@ enum CIParse {
     return CIPipeline(status: (jobs.map(\.status) + workflowStatuses).max() ?? .skipped, url: nil, jobs: jobs)
   }
 
-  private struct GithubPull: Decodable {
-    /// A check run (`status` + `conclusion`) or a legacy commit status (`state`), in GraphQL's upper case.
-    struct Check: Decodable {
-      let status: String?
-      let conclusion: String?
-      let state: String?
-
-      var ciStatus: CIStatus {
-        switch state {
-        case "SUCCESS": .success
-        case "FAILURE", "ERROR": .failed
-        case .some: .pending  // PENDING, EXPECTED
-        case nil: .github(status: status?.lowercased() ?? "", conclusion: conclusion?.lowercased())
-        }
-      }
-    }
-    let number: Int
-    let title: String
-    let headRefName: String
-    let headRefOid: String
-    let url: URL?
-    let isDraft: Bool
-    let statusCheckRollup: [Check]?
-  }
-
-  static func githubPulls(_ data: Data) throws -> [ChangeRequest] {
-    // `gh --json` keeps GitHub's camelCase keys, which the snake_case strategy leaves untouched.
-    try decode([GithubPull].self, data).map {
-      ChangeRequest(
-        number: $0.number, title: $0.title, branch: $0.headRefName, sha: $0.headRefOid, url: $0.url, isDraft: $0.isDraft,
-        status: $0.statusCheckRollup?.map(\.ciStatus).max())
-    }
-  }
-
   struct GitlabPipeline: Decodable {
     let id: Int
     let sha: String
@@ -372,23 +315,6 @@ enum CIParse {
       CIJob(
         id: String($0.id), name: $0.name, stage: $0.stage, status: .gitlab($0.status), url: $0.webUrl,
         startedAt: $0.startedAt, finishedAt: $0.finishedAt, isManaged: true)
-    }
-  }
-
-  private struct GitlabMerge: Decodable {
-    let iid: Int
-    let title: String
-    let sourceBranch: String
-    let sha: String
-    let webUrl: URL?
-    let draft: Bool?
-  }
-
-  static func gitlabMerges(_ data: Data) throws -> [ChangeRequest] {
-    try decode([GitlabMerge].self, data).map {
-      ChangeRequest(
-        number: $0.iid, title: $0.title, branch: $0.sourceBranch, sha: $0.sha, url: $0.webUrl, isDraft: $0.draft ?? false,
-        status: nil)
     }
   }
 

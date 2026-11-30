@@ -54,6 +54,8 @@ public struct ForgeItem: Identifiable, Hashable, Sendable {
   public let branch: String?
   public let baseBranch: String?
   public let sha: String?
+  /// Rollup of the head commit's checks when the listing provides it (GitHub requests), nil otherwise.
+  public let status: CIStatus?
 }
 
 /// A comment, or a review with its verdict ("approved", "changes requested").
@@ -149,14 +151,14 @@ extension CIClient {
     }
   }
 
-  /// GitLab has approvals only: the body, if any, goes in as a separate note.
+  /// GitLab has approvals only (no request for changes): the body, if any, goes in as a separate note.
   public func review(_ number: Int, verdict: ReviewVerdict, body: String) async throws {
     switch provider {
     case .github:
       let flag = verdict == .approve ? "--approve" : "--request-changes"
       _ = try await run(["pr", "review", String(number), "--repo", repoArg, flag] + (body.isEmpty ? [] : ["--body", body]))
     case .gitlab:
-      _ = try await run(["mr", verdict == .approve ? "approve" : "revoke", String(number), "-R", repoArg])
+      _ = try await run(["mr", "approve", String(number), "-R", repoArg])
       if !body.isEmpty { try await comment(.pullRequest, number: number, body: body) }
     }
   }
@@ -188,7 +190,7 @@ extension CIClient {
 /// JSON from `gh … --json` (camelCase) and the GitLab REST API (snake_case) into forge models.
 enum ForgeParse {
   static func githubListFields(_ kind: ForgeKind) -> String {
-    "number,title,state,author,updatedAt,labels,url" + (kind == .pullRequest ? ",isDraft,headRefName,baseRefName,headRefOid" : "")
+    "number,title,state,author,updatedAt,labels,url" + (kind == .pullRequest ? ",isDraft,headRefName,baseRefName,headRefOid,statusCheckRollup" : "")
   }
 
   static func queryEncoded(_ s: String) -> String {
@@ -199,6 +201,21 @@ enum ForgeParse {
   private struct Name: Decodable { let name: String }
 
   private struct GithubItem: Decodable {
+    /// A check run (`status` + `conclusion`) or a legacy commit status (`state`), in GraphQL's upper case.
+    struct Check: Decodable {
+      let status: String?
+      let conclusion: String?
+      let state: String?
+
+      var ciStatus: CIStatus {
+        switch state {
+        case "SUCCESS": .success
+        case "FAILURE", "ERROR": .failed
+        case .some: .pending  // PENDING, EXPECTED
+        case nil: .github(status: status?.lowercased() ?? "", conclusion: conclusion?.lowercased())
+        }
+      }
+    }
     struct Comment: Decodable {
       let id: String
       let author: Login?
@@ -223,6 +240,7 @@ enum ForgeParse {
     let headRefName: String?
     let baseRefName: String?
     let headRefOid: String?
+    let statusCheckRollup: [Check]?
     let body: String?
     let assignees: [Login]?
     let comments: [Comment]?
@@ -234,7 +252,7 @@ enum ForgeParse {
       ForgeItem(
         number: number, title: title, state: .parse(state), isDraft: isDraft ?? false, author: author?.login ?? "ghost",
         updatedAt: updatedAt, labels: labels?.map(\.name) ?? [], url: url, branch: headRefName, baseBranch: baseRefName,
-        sha: headRefOid)
+        sha: headRefOid, status: statusCheckRollup?.map(\.ciStatus).max())
     }
   }
 
@@ -285,7 +303,8 @@ enum ForgeParse {
     var item: ForgeItem {
       ForgeItem(
         number: iid, title: title, state: .parse(state), isDraft: draft ?? false, author: author?.username ?? "ghost",
-        updatedAt: updatedAt, labels: labels ?? [], url: webUrl, branch: sourceBranch, baseBranch: targetBranch, sha: sha)
+        updatedAt: updatedAt, labels: labels ?? [], url: webUrl, branch: sourceBranch, baseBranch: targetBranch, sha: sha,
+        status: nil)
     }
   }
 

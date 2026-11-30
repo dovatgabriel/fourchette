@@ -73,26 +73,7 @@ import Testing
     #expect(try CIParse.gitlabRecentStatuses(Data(pipelines.utf8)) == ["a": .success, "b": .pending])
   }
 
-  @Test func githubPulls() throws {
-    let json = """
-      [{"headRefName":"feat/x","headRefOid":"abc","isDraft":true,"number":7,"title":"Add x","url":"https://github.com/o/r/pull/7",
-        "statusCheckRollup":[
-          {"__typename":"CheckRun","status":"COMPLETED","conclusion":"SUCCESS","name":"lint"},
-          {"__typename":"CheckRun","status":"IN_PROGRESS","conclusion":"","name":"test"},
-          {"__typename":"StatusContext","state":"SUCCESS","context":"ci/legacy"}]},
-       {"headRefName":"feat/y","headRefOid":"def","isDraft":false,"number":8,"title":"Add y","url":null,"statusCheckRollup":[]}]
-      """
-    #expect(
-      try CIParse.githubPulls(Data(json.utf8))
-        == [
-          ChangeRequest(
-            number: 7, title: "Add x", branch: "feat/x", sha: "abc", url: URL(string: "https://github.com/o/r/pull/7"), isDraft: true,
-            status: .running),
-          ChangeRequest(number: 8, title: "Add y", branch: "feat/y", sha: "def", url: nil, isDraft: false, status: nil),
-        ])
-  }
-
-  @Test func gitlabPipelinesJobsAndMerges() throws {
+  @Test func gitlabPipelinesAndJobs() throws {
     let pipelines = #"[{"id": 42, "status": "running", "sha": "abc", "web_url": "https://gitlab.com/g/p/-/pipelines/42"}]"#
     let p = try #require(try CIParse.gitlabPipelines(Data(pipelines.utf8)).first)
     #expect(p.id == 42 && p.status == .running)
@@ -106,9 +87,6 @@ import Testing
     #expect(parsed.map(\.name) == ["build", "test"])
     #expect(parsed.map(\.status) == [.success, .manual])
     #expect(abs((parsed[0].duration ?? 0) - 62.552) < 0.01)
-
-    let merges = #"[{"iid": 9, "title": "Fix y", "source_branch": "fix/y", "sha": "def", "web_url": "https://gitlab.com/g/p/-/merge_requests/9", "draft": false}]"#
-    #expect(try CIParse.gitlabMerges(Data(merges.utf8)).map(\.number) == [9])
   }
 
   @Test func statusMapping() {
@@ -127,6 +105,6 @@ import Testing
   }
 
   @Test func unreadableJSONIsAnError() {
-    #expect(throws: CIError.self) { try CIParse.githubPulls(Data("nope".utf8)) }
+    #expect(throws: CIError.self) { try CIParse.githubChecks(Data("nope".utf8), workflows: Self.noWorkflows) }
   }
 }

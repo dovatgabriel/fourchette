@@ -10,7 +10,8 @@ final class CIMonitor {
   let client: CIClient
   private(set) var statuses: [String: CIStatus] = [:]
   private(set) var pipelines: [String: CIPipeline] = [:]
-  private(set) var changeRequests: [ChangeRequest] = []
+  /// Open pull/merge requests, for their check badges.
+  private(set) var changeRequests: [ForgeItem] = []
   /// Why the last load failed (CLI not logged in, offline…). Shown quietly in the detail, never as a banner.
   private(set) var failure: String?
   /// The commit open in the detail pane: the only one whose jobs are loaded and kept live.
@@ -42,9 +43,6 @@ final class CIMonitor {
       return nil
     }
   }
-
-  var requestNoun: String { client.provider.requestNoun }
-  var numberPrefix: String { client.provider.numberPrefix }
 
   func status(of sha: String) -> CIStatus? {
     pipelines[sha]?.status ?? statuses[sha] ?? changeRequests.first { $0.sha == sha }?.status
@@ -100,7 +98,11 @@ final class CIMonitor {
   }
 
   private func loadRequests() async {
-    do { changeRequests = try await client.changeRequests() } catch { failure = error.localizedDescription }
+    do {
+      changeRequests = try await client.items(.pullRequest, filter: .open, mine: false, search: "")
+    } catch {
+      failure = error.localizedDescription
+    }
   }
 
   private func loadStatuses() async {

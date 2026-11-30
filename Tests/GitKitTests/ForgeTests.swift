@@ -8,7 +8,11 @@ import Testing
     let pulls = """
       [{"number":7,"title":"Add x","state":"OPEN","isDraft":true,"author":{"login":"ana","is_bot":false},
         "updatedAt":"2026-11-25T21:16:20Z","labels":[{"name":"bug","color":"d73a4a"}],"url":"https://github.com/o/r/pull/7",
-        "headRefName":"feat/x","baseRefName":"main","headRefOid":"abc"},
+        "headRefName":"feat/x","baseRefName":"main","headRefOid":"abc",
+        "statusCheckRollup":[
+          {"__typename":"CheckRun","status":"COMPLETED","conclusion":"SUCCESS","name":"lint"},
+          {"__typename":"CheckRun","status":"IN_PROGRESS","conclusion":"","name":"test"},
+          {"__typename":"StatusContext","state":"SUCCESS","context":"ci/legacy"}]},
        {"number":6,"title":"Old","state":"MERGED","isDraft":false,"author":null,"updatedAt":null,"labels":[],"url":null,
         "headRefName":"feat/old","baseRefName":"main","headRefOid":"def"}]
       """
@@ -16,6 +20,8 @@ import Testing
     #expect(items.map(\.state) == [.open, .merged])
     #expect(items[0].isDraft && items[0].author == "ana" && items[0].labels == ["bug"] && items[0].baseBranch == "main")
     #expect(items[1].author == "ghost")
+    // The worst check wins; no checks, no badge.
+    #expect(items.map(\.status) == [.running, nil])
 
     let issues = #"[{"number":3,"title":"Crash","state":"CLOSED","author":{"login":"bo"},"updatedAt":"2026-11-25T21:16:20Z","labels":[],"url":null}]"#
     let issue = try #require(try ForgeParse.githubItems(Data(issues.utf8)).first)
@@ -53,7 +59,7 @@ import Testing
       """
     let items = try ForgeParse.gitlabItems(Data(merges.utf8))
     #expect(items.map(\.state) == [.open, .closed])
-    #expect(items[0].isDraft && items[0].labels == ["backend"] && items[0].sha == "def")
+    #expect(items[0].isDraft && items[0].labels == ["backend"] && items[0].sha == "def" && items[0].status == nil)
 
     let issue = #"{"iid":2,"title":"Bug","state":"closed","author":{"username":"ana"},"updated_at":null,"labels":[],"web_url":null,"description":null,"assignees":[]}"#
     let notes = """
@@ -63,6 +69,10 @@ import Testing
     let d = try ForgeParse.gitlabDetail(Data(issue.utf8), notes: Data(notes.utf8))
     #expect(d.item.state == .closed && d.body.isEmpty)
     #expect(d.comments.map(\.body) == ["Reproduced"])
+  }
+
+  @Test func unreadableJSONIsAnError() {
+    #expect(throws: CIError.self) { try ForgeParse.githubItems(Data("nope".utf8)) }
   }
 
   @Test func filtersPerKind() {

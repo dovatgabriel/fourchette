@@ -121,6 +121,9 @@ struct ForgeDetailView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             .id(d.item.number)
+        } else if let failure = model.detailFailure {
+            Text(failure).font(theme.small).foregroundStyle(theme.textTertiary).textSelection(.enabled)
+                .padding(theme.s6).frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if model.selected != nil {
             ProgressView().controlSize(.small).frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
@@ -316,15 +319,19 @@ private struct Files: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            if model.files.isEmpty {
-                ProgressView().controlSize(.small)
-            } else {
-                FileTree(files: model.files.map(\.change),
-                         stats: Dictionary(model.files.map { ($0.path, ($0.additions, $0.deletions)) }, uniquingKeysWith: { a, _ in a }),
+            if let files = model.files, files.isEmpty {
+                Text("No changes").foregroundStyle(theme.textTertiary)
+            } else if let files = model.files {
+                FileTree(files: files.map(\.change),
+                         stats: Dictionary(files.map { ($0.path, ($0.additions, $0.deletions)) }, uniquingKeysWith: { a, _ in a }),
                          selection: $model.selectedFile)
-                if let file = model.files.first(where: { $0.path == model.selectedFile }) {
+                if let file = files.first(where: { $0.path == model.selectedFile }) {
                     DiffView(file: file).id("\(model.selected ?? 0)\(file.path)").padding(.top, theme.s6)
                 }
+            } else if let failure = model.detailFailure {
+                Text(failure).font(theme.small).foregroundStyle(theme.textTertiary).textSelection(.enabled)
+            } else {
+                ProgressView().controlSize(.small)
             }
         }
         .task(id: model.selected) { await model.loadFiles() }
