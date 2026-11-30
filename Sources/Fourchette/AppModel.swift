@@ -34,6 +34,7 @@ final class AppModel {
     }
     Task {
       for url in reopen { await open(url, persist: false) }
+      saveOpenTabs()  // drops tabs whose repository is gone, so their error doesn't come back at every launch
       for url in args { await open(url) }
     }
   }

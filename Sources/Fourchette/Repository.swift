@@ -78,6 +78,10 @@ final class Repository: Identifiable {
   private var searchTask: Task<Void, Never>?
   private var changeTask: Task<Void, Never>?
   private var watcher: FileWatcher?
+  /// A change seen while a refresh from disk runs, handled by one more pass when it ends so git runs never overlap.
+  /// The value says whether the git dir changed, i.e. whether refs may have moved.
+  private var pendingDiskChange: Bool?
+  private var isRefreshingFromDisk = false
   private var refsSignature = ""
 
   static let firstPage = 300
@@ -151,11 +155,19 @@ final class Repository: Identifiable {
       $0.hasPrefix(gitDir) && !$0.hasSuffix(".lock") && !$0.contains("/objects/")
     }
     let inTree = paths.contains { !$0.hasPrefix(gitDir) }
-    if inGit, await refreshRefs() {
-      reloadHistory()
-      refreshCI()
+    guard inGit || inTree else { return }
+    pendingDiskChange = (pendingDiskChange ?? false) || inGit
+    guard !isRefreshingFromDisk else { return }
+    isRefreshingFromDisk = true
+    defer { isRefreshingFromDisk = false }
+    while let gitChanged = pendingDiskChange {
+      pendingDiskChange = nil
+      if gitChanged, await refreshRefs() {
+        reloadHistory()
+        refreshCI()
+      }
+      await refreshStatus()
     }
-    if inGit || inTree { await refreshStatus() }
   }
 
   /// Starts or stops following CI. Opt-in: it runs gh/glab in the background and spends the user's API quota.
