@@ -28,6 +28,19 @@ struct RepositoryView: View {
                 switch repo.sidebar {
                 case .localChanges:
                     LocalChangesView(repo: repo)
+                case .pullRequests, .issues:
+                    if let forge = repo.forge {
+                        HStack(spacing: 0) {
+                            ForgeListView(repo: repo, model: forge)
+                                .frame(minWidth: 240, maxWidth: .infinity)
+                                .background(theme.surface)
+                            ResizeHandle(width: $detailWidth, range: 320...900)
+                            ForgeDetailView(repo: repo, model: forge)
+                                .frame(width: detail)
+                                .background(theme.surfaceRaised)
+                        }
+                        .id(repo.sidebar)
+                    }
                 default:
                     HStack(spacing: 0) {
                         HistoryView(repo: repo)

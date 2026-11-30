@@ -16,6 +16,13 @@ struct SidebarView: View {
                     SidebarRow(title: "All Commits", symbol: "list.bullet", selected: repo.sidebar == .allCommits) {
                         repo.sidebar = .allCommits
                     }
+                    if let ci = repo.ci {
+                        SidebarRow(title: ci.requestNoun, symbol: "arrow.triangle.pull", count: ci.changeRequests.count,
+                                   selected: repo.sidebar == .pullRequests) { repo.sidebar = .pullRequests }
+                        SidebarRow(title: "Issues", symbol: "smallcircle.filled.circle", selected: repo.sidebar == .issues) {
+                            repo.sidebar = .issues
+                        }
+                    }
                 }
                 if let ci = repo.ci, !ci.changeRequests.isEmpty {
                     Section(title: ci.requestNoun) {
@@ -160,6 +167,10 @@ private struct ChangeRequestRow: View {
         }
         .help("\(request.branch)\(repo.index(of: request.sha) == nil ? " · not fetched, opens in the browser" : "")")
         .contextMenu {
+            Button("Show in \(ci.requestNoun)") {
+                repo.sidebar = .pullRequests
+                repo.pullRequests?.selected = request.number
+            }
             if let url = request.url { Button("Open in Browser") { NSWorkspace.shared.open(url) } }
         }
     }

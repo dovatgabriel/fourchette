@@ -3,7 +3,7 @@ import GitKit
 import Observation
 
 enum SidebarItem: Hashable {
-  case localChanges, allCommits
+  case localChanges, allCommits, pullRequests, issues
   case ref(sha: String, name: String)  // branch or tag: jump to its commit
   case stash(Stash)
 }
@@ -66,6 +66,9 @@ final class Repository: Identifiable {
   var inspectedFile: InspectedFile?
   /// Pipelines and pull/merge requests, when the remote is on GitHub or GitLab and its CLI is installed.
   private(set) var ci: CIMonitor?
+  /// Shown with CI: they use the same CLI login and the same opt-in.
+  private(set) var pullRequests: ForgeModel?
+  private(set) var issues: ForgeModel?
   @ObservationIgnored private(set) lazy var review = ReviewModel(repo: self)
 
   var error: String?
@@ -159,14 +162,29 @@ final class Repository: Identifiable {
     guard enabled else {
       ci?.stop()
       ci = nil
+      pullRequests = nil
+      issues = nil
+      if sidebar == .pullRequests || sidebar == .issues { sidebar = .allCommits }
       return
     }
     guard ci == nil, let monitor = await CIMonitor.make(for: client), ci == nil else { return }
     ci = monitor
+    let report: (String) -> Void = { [weak self] in self?.error = $0 }
+    pullRequests = ForgeModel(kind: .pullRequest, client: monitor.client, report: report)
+    issues = ForgeModel(kind: .issue, client: monitor.client, report: report)
     refreshCI()
   }
 
   func refreshCI() { ci?.refresh() }
+
+  /// The model behind the selected Pull Requests or Issues entry.
+  var forge: ForgeModel? {
+    switch sidebar {
+    case .pullRequests: pullRequests
+    case .issues: issues
+    default: nil
+    }
+  }
 
   // MARK: history
 

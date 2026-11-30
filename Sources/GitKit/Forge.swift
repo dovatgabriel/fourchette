@@ -1,0 +1,314 @@
+import Foundation
+
+/// Pull/merge requests and issues: listing, reading and acting on them through the same `gh` / `glab` login as CI.
+public enum ForgeKind: Sendable {
+  case pullRequest, issue
+}
+
+public enum ForgeState: Sendable {
+  case open, closed, merged
+
+  /// GitHub says OPEN / CLOSED / MERGED, GitLab opened / closed / merged / locked.
+  static func parse(_ raw: String) -> ForgeState {
+    switch raw.lowercased() {
+    case "open", "opened": .open
+    case "merged": .merged
+    default: .closed
+    }
+  }
+}
+
+public enum ForgeFilter: String, CaseIterable, Identifiable, Sendable {
+  case open, closed, merged, all
+
+  public var id: String { rawValue }
+
+  public static func available(for kind: ForgeKind) -> [ForgeFilter] {
+    kind == .pullRequest ? allCases : [.open, .closed, .all]
+  }
+
+  var gitlab: String { self == .open ? "opened" : rawValue }
+}
+
+public enum MergeMethod: String, CaseIterable, Identifiable, Sendable {
+  case merge, squash, rebase
+
+  public var id: String { rawValue }
+}
+
+public enum ReviewVerdict: Sendable {
+  case approve, requestChanges
+}
+
+/// One pull/merge request or issue in a list. The branch fields are nil for issues.
+public struct ForgeItem: Identifiable, Hashable, Sendable {
+  public var id: Int { number }
+  public let number: Int
+  public let title: String
+  public let state: ForgeState
+  public let isDraft: Bool
+  public let author: String
+  public let updatedAt: Date?
+  public let labels: [String]
+  public let url: URL?
+  public let branch: String?
+  public let baseBranch: String?
+  public let sha: String?
+}
+
+/// A comment, or a review with its verdict ("approved", "changes requested").
+public struct ForgeComment: Identifiable, Hashable, Sendable {
+  public let id: String
+  public let author: String
+  public let body: String
+  public let createdAt: Date?
+  public let verdict: String?
+}
+
+public struct ForgeDetail: Hashable, Sendable {
+  public let item: ForgeItem
+  public let body: String
+  public let assignees: [String]
+  public let comments: [ForgeComment]
+  /// GitHub's review decision ("approved", "changes requested", "review required"), nil when none or on GitLab.
+  public let reviewDecision: String?
+  public let hasConflicts: Bool
+}
+
+extension CIClient {
+  /// shortcut: the 100 most recently updated only, paginate if a repo ever needs more in one view.
+  public static let forgeListLimit = 100
+
+  public nonisolated var supportsRequestChanges: Bool { provider == .github }
+
+  public func items(_ kind: ForgeKind, filter: ForgeFilter, mine: Bool, search: String) async throws -> [ForgeItem] {
+    let search = search.trimmingCharacters(in: .whitespaces)
+    switch provider {
+    case .github:
+      var args = [
+        kind == .pullRequest ? "pr" : "issue", "list", "--repo", repoArg, "--state", filter.rawValue,
+        "--limit", String(Self.forgeListLimit), "--json", ForgeParse.githubListFields(kind),
+      ]
+      if mine { args += ["--author", "@me"] }
+      if !search.isEmpty { args += ["--search", search] }
+      return try ForgeParse.githubItems(try await run(args))
+    case .gitlab:
+      var query = "state=\(filter.gitlab)&per_page=\(Self.forgeListLimit)&order_by=updated_at"
+      if mine { query += "&scope=created_by_me" }
+      if !search.isEmpty { query += "&search=\(ForgeParse.queryEncoded(search))" }
+      return try ForgeParse.gitlabItems(try await api("projects/\(encodedProject)/\(gitlabPath(kind))?\(query)"))
+    }
+  }
+
+  public func detail(_ kind: ForgeKind, number: Int) async throws -> ForgeDetail {
+    switch provider {
+    case .github:
+      let fields = ForgeParse.githubListFields(kind) + ",body,assignees,comments" + (kind == .pullRequest ? ",reviews,reviewDecision,mergeable" : "")
+      return try ForgeParse.githubDetail(
+        try await run([kind == .pullRequest ? "pr" : "issue", "view", String(number), "--repo", repoArg, "--json", fields]))
+    case .gitlab:
+      let base = "projects/\(encodedProject)/\(gitlabPath(kind))/\(number)"
+      async let item = api(base)
+      async let notes = api("\(base)/notes?sort=asc&order_by=created_at&per_page=\(Self.forgeListLimit)")
+      return try ForgeParse.gitlabDetail(try await item, notes: try await notes)
+    }
+  }
+
+  public func diff(ofRequest number: Int) async throws -> [FileDiff] {
+    let args =
+      provider == .github
+      ? ["pr", "diff", String(number), "--repo", repoArg]
+      : ["mr", "diff", String(number), "-R", repoArg, "--raw"]
+    return GitParse.diff(String(decoding: try await run(args), as: UTF8.self))
+  }
+
+  public func comment(_ kind: ForgeKind, number: Int, body: String) async throws {
+    let flag = provider == .github ? "--body" : "-m"
+    _ = try await run([noun(kind), provider == .github ? "comment" : "note", String(number), repoFlag, repoArg, flag, body])
+  }
+
+  public func setOpen(_ kind: ForgeKind, number: Int, open: Bool) async throws {
+    _ = try await run([noun(kind), open ? "reopen" : "close", String(number), repoFlag, repoArg])
+  }
+
+  public func merge(_ number: Int, method: MergeMethod) async throws {
+    switch provider {
+    case .github:
+      _ = try await run(["pr", "merge", String(number), "--repo", repoArg, "--\(method.rawValue)"])
+    case .gitlab:
+      // Without `--auto-merge=false` glab waits for the pipeline instead of merging now.
+      let strategy = method == .merge ? [] : ["--\(method.rawValue)"]
+      _ = try await run(["mr", "merge", String(number), "-R", repoArg, "--yes", "--auto-merge=false"] + strategy)
+    }
+  }
+
+  public func setDraft(_ number: Int, draft: Bool) async throws {
+    switch provider {
+    case .github: _ = try await run(["pr", "ready", String(number), "--repo", repoArg] + (draft ? ["--undo"] : []))
+    case .gitlab: _ = try await run(["mr", "update", String(number), "-R", repoArg, draft ? "--draft" : "--ready"])
+    }
+  }
+
+  /// GitLab has approvals only: the body, if any, goes in as a separate note.
+  public func review(_ number: Int, verdict: ReviewVerdict, body: String) async throws {
+    switch provider {
+    case .github:
+      let flag = verdict == .approve ? "--approve" : "--request-changes"
+      _ = try await run(["pr", "review", String(number), "--repo", repoArg, flag] + (body.isEmpty ? [] : ["--body", body]))
+    case .gitlab:
+      _ = try await run(["mr", verdict == .approve ? "approve" : "revoke", String(number), "-R", repoArg])
+      if !body.isEmpty { try await comment(.pullRequest, number: number, body: body) }
+    }
+  }
+
+  /// Fetches the request's branch and switches the working tree to it.
+  public func checkout(_ number: Int) async throws {
+    _ = try await run([noun(.pullRequest), "checkout", String(number), repoFlag, repoArg])
+  }
+
+  public func createIssue(title: String, body: String) async throws {
+    switch provider {
+    case .github: _ = try await run(["issue", "create", "--repo", repoArg, "--title", title, "--body", body])
+    case .gitlab: _ = try await run(["issue", "create", "-R", repoArg, "--title", title, "--description", body, "--yes"])
+    }
+  }
+
+  private func noun(_ kind: ForgeKind) -> String {
+    kind == .issue ? "issue" : provider == .github ? "pr" : "mr"
+  }
+
+  private func gitlabPath(_ kind: ForgeKind) -> String { kind == .issue ? "issues" : "merge_requests" }
+
+  private var repoFlag: String { provider == .github ? "--repo" : "-R" }
+
+  /// gh takes HOST/OWNER/REPO; glab only reads the host from a full URL.
+  private var repoArg: String { provider == .github ? "\(host)/\(project)" : "https://\(host)/\(project)" }
+}
+
+/// JSON from `gh … --json` (camelCase) and the GitLab REST API (snake_case) into forge models.
+enum ForgeParse {
+  static func githubListFields(_ kind: ForgeKind) -> String {
+    "number,title,state,author,updatedAt,labels,url" + (kind == .pullRequest ? ",isDraft,headRefName,baseRefName,headRefOid" : "")
+  }
+
+  static func queryEncoded(_ s: String) -> String {
+    s.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? s
+  }
+
+  private struct Login: Decodable { let login: String }
+  private struct Name: Decodable { let name: String }
+
+  private struct GithubItem: Decodable {
+    struct Comment: Decodable {
+      let id: String
+      let author: Login?
+      let body: String
+      let createdAt: Date?
+    }
+    struct Review: Decodable {
+      let id: String
+      let author: Login?
+      let body: String
+      let state: String
+      let submittedAt: Date?
+    }
+    let number: Int
+    let title: String
+    let state: String
+    let author: Login?
+    let updatedAt: Date?
+    let labels: [Name]?
+    let url: URL?
+    let isDraft: Bool?
+    let headRefName: String?
+    let baseRefName: String?
+    let headRefOid: String?
+    let body: String?
+    let assignees: [Login]?
+    let comments: [Comment]?
+    let reviews: [Review]?
+    let reviewDecision: String?
+    let mergeable: String?
+
+    var item: ForgeItem {
+      ForgeItem(
+        number: number, title: title, state: .parse(state), isDraft: isDraft ?? false, author: author?.login ?? "ghost",
+        updatedAt: updatedAt, labels: labels?.map(\.name) ?? [], url: url, branch: headRefName, baseBranch: baseRefName,
+        sha: headRefOid)
+    }
+  }
+
+  static func githubItems(_ data: Data) throws -> [ForgeItem] {
+    try CIParse.decode([GithubItem].self, data).map(\.item)
+  }
+
+  /// Comments and reviews in one timeline. A bare "commented" review only carries inline comments, which aren't shown.
+  static func githubDetail(_ data: Data) throws -> ForgeDetail {
+    let g = try CIParse.decode(GithubItem.self, data)
+    let comments = (g.comments ?? []).map {
+      ForgeComment(id: $0.id, author: $0.author?.login ?? "ghost", body: $0.body, createdAt: $0.createdAt, verdict: nil)
+    }
+    let reviews = (g.reviews ?? []).filter { !($0.body.isEmpty && $0.state == "COMMENTED") }.map {
+      ForgeComment(
+        id: $0.id, author: $0.author?.login ?? "ghost", body: $0.body, createdAt: $0.submittedAt,
+        verdict: $0.state == "COMMENTED" ? nil : humanized($0.state))
+    }
+    return ForgeDetail(
+      item: g.item, body: g.body ?? "", assignees: g.assignees?.map(\.login) ?? [],
+      comments: (comments + reviews).sorted { ($0.createdAt ?? .distantPast) < ($1.createdAt ?? .distantPast) },
+      reviewDecision: g.reviewDecision.flatMap { $0.isEmpty ? nil : humanized($0) }, hasConflicts: g.mergeable == "CONFLICTING")
+  }
+
+  /// CHANGES_REQUESTED → "changes requested".
+  static func humanized(_ constant: String) -> String {
+    constant.lowercased().replacingOccurrences(of: "_", with: " ")
+  }
+
+  private struct Username: Decodable { let username: String }
+
+  private struct GitlabItem: Decodable {
+    let iid: Int
+    let title: String
+    let state: String
+    let draft: Bool?
+    let author: Username?
+    let updatedAt: Date?
+    let labels: [String]?
+    let webUrl: URL?
+    let sourceBranch: String?
+    let targetBranch: String?
+    let sha: String?
+    let description: String?
+    let assignees: [Username]?
+    let hasConflicts: Bool?
+
+    var item: ForgeItem {
+      ForgeItem(
+        number: iid, title: title, state: .parse(state), isDraft: draft ?? false, author: author?.username ?? "ghost",
+        updatedAt: updatedAt, labels: labels ?? [], url: webUrl, branch: sourceBranch, baseBranch: targetBranch, sha: sha)
+    }
+  }
+
+  private struct GitlabNote: Decodable {
+    let id: Int
+    let body: String
+    let author: Username?
+    let createdAt: Date?
+    let system: Bool
+  }
+
+  static func gitlabItems(_ data: Data) throws -> [ForgeItem] {
+    try CIParse.decode([GitlabItem].self, data).map(\.item)
+  }
+
+  /// System notes ("added 1 commit", "changed the description") are left out.
+  static func gitlabDetail(_ data: Data, notes: Data) throws -> ForgeDetail {
+    let g = try CIParse.decode(GitlabItem.self, data)
+    let comments = try CIParse.decode([GitlabNote].self, notes).filter { !$0.system }.map {
+      ForgeComment(id: String($0.id), author: $0.author?.username ?? "ghost", body: $0.body, createdAt: $0.createdAt, verdict: nil)
+    }
+    return ForgeDetail(
+      item: g.item, body: g.description ?? "", assignees: g.assignees?.map(\.username) ?? [], comments: comments,
+      reviewDecision: nil, hasConflicts: g.hasConflicts ?? false)
+  }
+}

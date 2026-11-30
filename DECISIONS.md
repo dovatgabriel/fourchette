@@ -46,6 +46,14 @@ Short log of choices that are not obvious from the code.
 - API keys live in the login Keychain (generic password per provider, accessible when unlocked), never in UserDefaults. A local model's context length is set in the server (LM Studio when loading, Ollama's model settings); 32k or more fits a typical branch.
 - Vendor marks are Simple Icons SVGs (CC0) rendered by `NSImage` as template images; Local uses a system symbol.
 
+## Pull requests & issues
+- Two sidebar entries next to All Commits, shown only when CI is on: same `gh` / `glab` login, same opt-in, same client.
+- Lists and details: `gh pr|issue list/view --json` on GitHub, the REST API through `glab api` on GitLab (system notes dropped). Actions go through the CLI subcommands (`comment`/`note`, `close`, `reopen`, `merge`, `ready`/`update --draft`, `review`/`approve`, `checkout`, `issue create`).
+- Loaded on demand and after each action, never polled. 100 most recently updated items per list.
+- A request's diff comes from `gh pr diff` / `glab mr diff --raw` and goes through the same parser and `DiffView` as commits.
+- Merge and close ask first; GitLab merges with `--auto-merge=false` so it merges now instead of waiting on the pipeline. GitLab has no "request changes": only approve/revoke.
+- Comment bodies render inline markdown only. Inline review threads, label/assignee editing and creating requests are left to the browser.
+
 ## Graph
 - Lanes never move sideways. A freed lane leaves a hole that the next branch reuses. Only edges touching a node are diagonal, so there are no confusing crossings.
 - The first parent always stays in the node's lane, so mainline history stays leftmost. Duplicate lanes converge when they reach the shared parent.

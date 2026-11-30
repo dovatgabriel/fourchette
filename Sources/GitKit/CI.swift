@@ -208,13 +208,13 @@ public actor CIClient {
 
   // MARK: execution
 
-  private var encodedProject: String { project.replacingOccurrences(of: "/", with: "%2F") }
+  var encodedProject: String { project.replacingOccurrences(of: "/", with: "%2F") }
 
-  private func api(_ endpoint: String, method: String = "GET") async throws -> Data {
+  func api(_ endpoint: String, method: String = "GET") async throws -> Data {
     try await run(["api", "--hostname", host, "--method", method, endpoint])
   }
 
-  private func run(_ args: [String]) async throws -> Data {
+  func run(_ args: [String]) async throws -> Data {
     var env = ProcessInfo.processInfo.environment
     env["PATH"] = Subprocess.pathVariable  // both CLIs call git
     env["GH_PROMPT_DISABLED"] = "1"
@@ -248,7 +248,7 @@ enum CIParse {
     return d
   }()
 
-  private static func decode<T: Decodable>(_ type: T.Type, _ data: Data) throws -> T {
+  static func decode<T: Decodable>(_ type: T.Type, _ data: Data) throws -> T {
     do { return try decoder.decode(type, from: data) } catch { throw CIError.unreadable("\(T.self): \(error)") }
   }
 
