@@ -99,13 +99,19 @@ enum Keychain {
     return String(decoding: data, as: UTF8.self)
   }
 
-  /// An empty value removes the key.
+  /// An empty value removes the key. A new value replaces the old one in place, so a failed save keeps the old key.
   static func save(_ value: String, for account: String) throws {
-    let deleted = SecItemDelete(query(account) as CFDictionary)
-    guard deleted == errSecSuccess || deleted == errSecItemNotFound else { throw Failure(status: deleted) }
-    guard !value.isEmpty else { return }
+    guard !value.isEmpty else {
+      let deleted = SecItemDelete(query(account) as CFDictionary)
+      guard deleted == errSecSuccess || deleted == errSecItemNotFound else { throw Failure(status: deleted) }
+      return
+    }
+    let data = Data(value.utf8)
+    let updated = SecItemUpdate(query(account) as CFDictionary, [kSecValueData as String: data] as CFDictionary)
+    if updated == errSecSuccess { return }
+    guard updated == errSecItemNotFound else { throw Failure(status: updated) }
     var q = query(account)
-    q[kSecValueData as String] = Data(value.utf8)
+    q[kSecValueData as String] = data
     q[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlocked
     let added = SecItemAdd(q as CFDictionary, nil)
     guard added == errSecSuccess else { throw Failure(status: added) }

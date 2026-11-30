@@ -59,13 +59,20 @@ extension GitClient {
     }
     let diffs = ReviewContext.selectReviewable(try await diff(from: mergeBase))
     var contents: [String: String?] = [:]
-    for d in diffs { contents[d.path] = try? String(contentsOf: root.appendingPathComponent(d.path), encoding: .utf8) }
+    for d in diffs { contents[d.path] = Self.reviewableContent(of: root.appendingPathComponent(d.path)) }
     let commits = try await string(["log", "-\(ReviewContext.recentCommitCount)", "--format=%s"]).split(separator: "\n").map(String.init)
     let readme = (try? String(contentsOf: root.appendingPathComponent("README.md"), encoding: .utf8))
       .map { String($0.prefix(ReviewContext.maxReadmeChars)) }
     return ReviewContext(
       branch: head, base: base, baseCommit: mergeBase, diffs: diffs, contents: contents, recentCommits: commits, readme: readme,
       rules: reviewRules(skill: skill))
+  }
+
+  /// nil for a symlink: its target may be a secret outside the repository (`notes.txt -> ~/.aws/credentials`),
+  /// and an applied suggestion would replace the link with a plain file.
+  static func reviewableContent(of url: URL) -> String? {
+    guard (try? url.resourceValues(forKeys: [.isSymbolicLinkKey]))?.isSymbolicLink != true else { return nil }
+    return try? String(contentsOf: url, encoding: .utf8)
   }
 
   /// shortcut: `@path` imports and nested rule folders aren't followed; add them if projects rely on them.

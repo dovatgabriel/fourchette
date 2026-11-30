@@ -21,9 +21,9 @@ public enum ReviewError: Error, Equatable, LocalizedError {
     case .rateLimited(let provider): "\(provider) is rate limiting this key. Wait a moment, then retry."
     case .unreachable(let provider, let url): "\(provider) isn't answering at \(url). Start it, or fix the address in Settings."
     case .cutOff: "The answer was cut off before it finished. Retry, or review a smaller branch."
-    case .refused(let why): "Claude declined to review this diff\(why.isEmpty ? "." : ": \(why)")"
+    case .refused(let why): "The model declined to review this diff\(why.isEmpty ? "." : ": \(why)")"
     case .failed(let message): "The review failed: \(message)"
-    case .unreadableAnswer: "Claude's answer couldn't be read. Retry the review."
+    case .unreadableAnswer: "The model's answer couldn't be read. Retry the review."
     }
   }
 }

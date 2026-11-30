@@ -155,6 +155,19 @@ import Testing
     #expect(!ReviewPrompt.user(context).contains("secret"))
   }
 
+  @Test func neverReadsThroughASymlink() async throws {
+    let outside = FileManager.default.temporaryDirectory.appendingPathComponent("fourchette-secret-\(UUID().uuidString)")
+    try "aws_secret_access_key = hunter2\n".write(to: outside, atomically: true, encoding: .utf8)
+    defer { try? FileManager.default.removeItem(at: outside) }
+    try FileManager.default.createSymbolicLink(at: client.root.appendingPathComponent("notes.txt"), withDestinationURL: outside)
+    try await client.stage(["notes.txt"])
+
+    let context = try await client.reviewContext(base: "main")
+    #expect(context.diffs.map(\.path).contains("notes.txt"))
+    #expect(context.contents["notes.txt"] == .some(nil))
+    #expect(!ReviewPrompt.user(context).contains("hunter2"))
+  }
+
   @Test func readsProjectRulesAndSkills() async throws {
     #expect(try await client.reviewContext(base: "main").rules == nil)
     let root = client.root
