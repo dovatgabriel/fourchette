@@ -37,7 +37,8 @@ final class CIMonitor {
       let remotes = try await git.remoteNames()
       guard let remote = remotes.contains("origin") ? "origin" : remotes.first else { return nil }
       let url = try await git.string(["remote", "get-url", remote]).trimmingCharacters(in: .whitespacesAndNewlines)
-      return await CIClient.detect(remoteURL: url, root: git.root).map(ForgeAccounts.apply)
+      guard let client = await CIClient.detect(remoteURL: url, root: git.root) else { return nil }
+      return await ForgeAccounts.pick(for: client)
     } catch {
       NSLog("ci: no remote to follow: \(error.localizedDescription)")
       return nil

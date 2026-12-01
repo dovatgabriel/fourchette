@@ -69,9 +69,11 @@ Short log of choices that are not obvious from the code.
 - The detail has GitLab's tabs: the pipeline graph (one column per stage, GitHub jobs in a single column), all jobs, failed jobs. A click on a finished job opens its log; retry and cancel act on the pipeline (GitHub: `gh run rerun --failed`, `gh run cancel`).
 
 ## Accounts
-- Settings shows who `gh` and `glab` are signed in as (`auth status`) and opens `gh|glab auth login` in Terminal through the same `.command` file as the review CLIs.
-- glab keeps one account per host, so a second account on the same host is added with a personal access token, checked by asking the forge who it belongs to. Tokens go in the login Keychain, never UserDefaults; the CLI then runs with `GITLAB_TOKEN` (or `GH_TOKEN` / `GH_ENTERPRISE_TOKEN`) for that repository only.
-- The account is picked per repository (host + project) from the list header and applies to lists, actions and CI.
+- Settings shows the default `gh` / `glab` logins (`auth status`) and signs them in through Terminal, with the same `.command` file as the review CLIs.
+- Any number of extra accounts, on any host. `gh` and `glab` keep one login per host, so each extra account gets its own CLI configuration directory (`GH_CONFIG_DIR` / `GLAB_CONFIG_DIR` under Application Support), signed in with the CLI's browser flow in Terminal. The token is stored in plaintext in that directory (mode 700): the macOS keyring entry is per host and would overwrite the default login. SSH is chosen as git protocol so the login doesn't install itself as git's credential helper.
+- glab reads the keyring's token for a host even from an empty directory, so a login only counts as finished once its directory holds a token.
+- Hosts without a browser login can take a pasted token, kept in the login Keychain and passed as `GITLAB_TOKEN` (with `GITLAB_HOST`, since glab sends an environment token only to known hosts) or `GH_TOKEN` / `GH_ENTERPRISE_TOKEN`.
+- Each repository uses the account picked above its request list. With none picked, the default login if it can see the project, else the first account that can, remembered for next time: one extra request at most, only when other accounts exist for that host.
 
 ## Graph
 - Lanes never move sideways. A freed lane leaves a hole that the next branch reuses. Only edges touching a node are diagonal, so there are no confusing crossings.

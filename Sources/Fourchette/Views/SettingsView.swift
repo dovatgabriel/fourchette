@@ -177,38 +177,62 @@ private struct ForgeAccountsSection: View {
     /// nil until `auth status` answers: it checks each token online and takes a moment.
     @State private var logins: [CIClient.Provider: [ForgeLogin.Login]]?
     @State private var accounts = ForgeAccounts.all
+    @State private var pending = ForgeAccounts.pending
     @State private var host = "gitlab.com"
     @State private var token = ""
     @State private var adding = false
+    @State private var showsToken = false
     @State private var problem: String?
 
     var body: some View {
-        Section("GitHub & GitLab") {
+        Section("Default Logins") {
             loginRow(.github, name: "GitHub", tool: "gh")
             loginRow(.gitlab, name: "GitLab", tool: "glab")
-            Text("Pull requests, issues and CI go through these command-line tools and their login. Sign-in opens a Terminal window; come back here once it's done.")
+            Text("The gh and glab logins every repository uses unless one of the accounts below fits it better. Sign-in opens a Terminal window; come back here once it's done.")
                 .font(.callout).foregroundStyle(.secondary)
+        }
+        Section("More Accounts") {
             ForEach(accounts) { account in
                 HStack {
-                    Image(systemName: "key").foregroundStyle(.secondary)
+                    Image(systemName: account.configDir == nil ? "key" : "person.crop.circle").foregroundStyle(.secondary)
                     Text("\(account.user) on \(account.host)")
                     Spacer(minLength: 0)
                     Button("Remove") { remove(account) }
                 }
             }
-            HStack {
-                TextField("Host", text: $host, prompt: Text("gitlab.com")).frame(width: 130)
-                SecureField("Token", text: $token, prompt: Text("Personal access token"))
-                if adding {
+            ForEach(pending) { login in
+                HStack {
                     ProgressView().controlSize(.small)
-                } else {
-                    Button("Add Account") { Task { await add() } }
-                        .disabled(token.trimmingCharacters(in: .whitespaces).isEmpty)
+                    Text("Finish signing in to \(login.host) in Terminal…").foregroundStyle(.secondary)
+                    Spacer(minLength: 0)
+                    Button("Cancel") {
+                        ForgeAccounts.cancel(login)
+                        pending = ForgeAccounts.pending
+                    }
                 }
             }
+            HStack {
+                TextField("Host", text: $host, prompt: Text("gitlab.com or github.com"))
+                Button("Connect Account…") { connect() }
+                    .help("Sign in to another account in the browser, through a Terminal window")
+            }
             .labelsHidden()
-            Text("Another account on the same host: paste one of its tokens (api scope). It stays in the macOS Keychain; pick the account per repository above the pull/merge request list.")
+            Text("Any number of GitHub or GitLab accounts, even on the same host. A repository uses the first account that can see it, or the one picked above its request list.")
                 .font(.callout).foregroundStyle(.secondary)
+            DisclosureGroup("Use a token instead", isExpanded: $showsToken) {
+                HStack {
+                    SecureField("Token", text: $token, prompt: Text("Personal access token for \(host)"))
+                    if adding {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Button("Add") { Task { await add() } }
+                            .disabled(token.trimmingCharacters(in: .whitespaces).isEmpty)
+                    }
+                }
+                .labelsHidden()
+                Text("For hosts where the browser login isn't possible. The token (api scope) stays in the macOS Keychain.")
+                    .font(.callout).foregroundStyle(.secondary)
+            }
             if let problem { Text(problem).font(.callout).foregroundStyle(.red).textSelection(.enabled) }
         }
         .task { await refresh() }
@@ -229,22 +253,22 @@ private struct ForgeAccountsSection: View {
             } else if held.isEmpty {
                 Image(systemName: "person.crop.circle.badge.exclamationmark").foregroundStyle(.orange)
                 Text("\(name) isn't signed in.")
+                Spacer(minLength: 0)
+                Button("Sign In…") { signIn(tool) }
             } else {
                 Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
                 Text("\(name): " + held.map { "\($0.user) on \($0.host)" }.joined(separator: ", ")).lineLimit(2)
-            }
-            Spacer(minLength: 0)
-            if logins != nil && ForgeLogin.isInstalled(provider) {
-                Button(held.isEmpty ? "Sign In…" : "Add Login…") { signIn(tool) }
             }
         }
     }
 
     private func refresh() async {
+        await ForgeAccounts.completePending()
+        accounts = ForgeAccounts.all
+        pending = ForgeAccounts.pending
         async let github = ForgeLogin.logins(.github)
         async let gitlab = ForgeLogin.logins(.gitlab)
         logins = [.github: await github, .gitlab: await gitlab]
-        accounts = ForgeAccounts.all
     }
 
     private func signIn(_ tool: String) {
@@ -254,6 +278,16 @@ private struct ForgeAccountsSection: View {
         } catch {
             problem = error.localizedDescription
         }
+    }
+
+    private func connect() {
+        do {
+            try ForgeAccounts.startLogin(host: host)
+            problem = nil
+        } catch {
+            problem = error.localizedDescription
+        }
+        pending = ForgeAccounts.pending
     }
 
     private func add() async {

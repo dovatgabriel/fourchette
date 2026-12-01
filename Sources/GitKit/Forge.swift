@@ -384,12 +384,13 @@ public enum ForgeLogin {
     public let user: String
   }
 
-  /// Every account the CLI holds, empty when it holds none or isn't installed.
-  public static func logins(_ provider: CIClient.Provider) async -> [Login] {
+  /// Every account the CLI holds (in `configDir` when given), empty when it holds none or isn't installed.
+  public static func logins(_ provider: CIClient.Provider, configDir: String? = nil) async -> [Login] {
     guard let tool = Subprocess.findTool(provider.tool) else { return [] }
     var env = ProcessInfo.processInfo.environment
     env["PATH"] = Subprocess.pathVariable
     env["NO_COLOR"] = "1"
+    if let configDir { env[provider == .github ? "GH_CONFIG_DIR" : "GLAB_CONFIG_DIR"] = configDir }
     guard let result = try? await Subprocess.run(tool, ["auth", "status"], in: FileManager.default.temporaryDirectory, environment: env)
     else { return [] }
     return parse(String(decoding: result.stdout + result.stderr, as: UTF8.self))

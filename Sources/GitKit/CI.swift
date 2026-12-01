@@ -73,7 +73,7 @@ public enum CIError: Error, LocalizedError, Equatable {
   }
 }
 
-/// Pipelines, jobs and pull/merge requests through the `gh` or `glab` CLI, so their login is reused and no token is stored.
+/// Pipelines, jobs and pull/merge requests through the `gh` or `glab` CLI, so their logins are reused.
 public actor CIClient {
   public enum Provider: Sendable {
     case github, gitlab
@@ -89,23 +89,36 @@ public actor CIClient {
   /// "owner/repo" on GitHub, "group/subgroup/project" on GitLab.
   public nonisolated let project: String
   let root: URL
-  /// An account's token instead of the CLI's own login, for a second account on the same host.
+  /// Another account than the CLI's default login: a pasted token, or a CLI configuration directory of its own.
   let token: String?
+  let configDir: String?
 
   public static let logTailLines = 400
 
-  init(provider: Provider, toolPath: String, host: String, project: String, root: URL, token: String? = nil) {
+  init(provider: Provider, toolPath: String, host: String, project: String, root: URL, token: String? = nil, configDir: String? = nil) {
     self.provider = provider
     self.toolPath = toolPath
     self.host = host
     self.project = project
     self.root = root
     self.token = token
+    self.configDir = configDir
   }
 
-  /// The same repository, acting as the account behind `token` (nil: the CLI's own login).
-  public nonisolated func signedIn(with token: String?) -> CIClient {
-    CIClient(provider: provider, toolPath: toolPath, host: host, project: project, root: root, token: token)
+  /// The same repository, acting as another account: one whose login lives in `configDir`, or one behind `token`.
+  /// Both nil: the CLI's own login.
+  public nonisolated func signedIn(token: String? = nil, configDir: String? = nil) -> CIClient {
+    CIClient(provider: provider, toolPath: toolPath, host: host, project: project, root: root, token: token, configDir: configDir)
+  }
+
+  /// Whether this login can read the repository: a private project answers 404 to accounts outside it.
+  public func canSeeProject() async -> Bool {
+    do {
+      _ = try await api(provider == .github ? "repos/\(project)" : "projects/\(encodedProject)")
+      return true
+    } catch {
+      return false
+    }
   }
 
   /// A client for any project on `host`, to check a token before saving it.
@@ -232,10 +245,12 @@ public actor CIClient {
     env["GH_PROMPT_DISABLED"] = "1"
     env["GH_NO_UPDATE_NOTIFIER"] = "1"
     env["NO_COLOR"] = "1"
+    if let configDir { env[provider == .github ? "GH_CONFIG_DIR" : "GLAB_CONFIG_DIR"] = configDir }
     if let token {
       switch provider {
       case .github: (env["GH_TOKEN"], env["GH_ENTERPRISE_TOKEN"]) = (token, token)
-      case .gitlab: env["GITLAB_TOKEN"] = token
+      // glab sends an environment token only to hosts it already knows, or to GITLAB_HOST.
+      case .gitlab: (env["GITLAB_TOKEN"], env["GITLAB_HOST"]) = (token, host)
       }
     }
     let result: Subprocess.Result
