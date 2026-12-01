@@ -59,19 +59,23 @@ Short log of choices that are not obvious from the code.
 - Laid out like GitHub: list rows with state icon, title, colored labels, checks, review decision and author, plus hover actions and a context menu with every action; the detail has a solid state pill, a timeline of comment cards, a merge box (draft, conflicts, reviews, checks, then a merge button remembering its method) and a composer that can close or reopen with the comment.
 - Approve and request changes are hidden on the viewer's own requests: both forges refuse them. The viewer comes from `gh api user` / `glab api user`.
 - A request's files sit beside the diff when the pane is at least 640 pt wide, stacked otherwise.
-- Merge is a green split button in the header and the merge box: a click merges with the last method used (asking first), the arrow picks another. It stays locked while the draft flag is on or the checks still run.
+- Merge is a green split button in the header and the merge box: a click merges with the last method used (asking first), the arrow picks another. It stays locked while the draft flag is on; while checks run the button waits, and only the arrow merges, after a warning (a check can stay pending for good).
 - Each action button shows a spinner in place of its title while it runs; the other actions wait meanwhile.
 - Descriptions and comments render headings, list items, quotes and fenced code as blocks, the rest as inline markdown; HTML comments are hidden like on the forges.
 
 ## CI/CD tab
 - A sidebar entry beside Pull Requests and Issues, CI setting on or off, through the same CLI login. Laid out like GitLab's pipeline table: status with duration and age, pipeline number, commit title, ref and sha, who ran it, a stage graph, and actions.
 - The 50 latest pipelines (GitHub: workflow runs). Jobs load per row as it comes on screen, for its stage graph, then stay cached; only running ones are read again. The list refreshes every 10 s while the tab is open and something runs.
-- The detail has GitLab's tabs: the pipeline graph (one column per stage, GitHub jobs in a single column), all jobs, failed jobs. A click on a finished job opens its log; retry and cancel act on the pipeline (GitHub: `gh run rerun --failed`, `gh run cancel`).
+- The detail has GitLab's tabs: the pipeline graph (one column per stage), all jobs, failed jobs. Without stages (GitHub) there is no graph tab: the jobs table opens directly. A click on a finished job opens its log; retry and cancel act on the pipeline (GitHub: `gh run rerun --failed`, `gh run cancel`).
 
 ## Accounts
 - Settings shows who `gh` and `glab` are signed in as (`auth status`) and opens `gh|glab auth login` in Terminal through the same `.command` file as the review CLIs.
 - glab keeps one account per host, so a second account on the same host is added with a personal access token, checked by asking the forge who it belongs to. Tokens go in the login Keychain, never UserDefaults; the CLI then runs with `GITLAB_TOKEN` (or `GH_TOKEN` / `GH_ENTERPRISE_TOKEN`) for that repository only.
 - The account is picked per repository (host + project) from the list header and applies to lists, actions and CI.
+
+## Updates
+- At launch the app asks GitHub's public API for the latest release and shows **Update x.y.z** in the top bar when it's newer; a click opens the DMG in the browser. Nothing installs itself: no updater framework, no background download. Development builds (no version in Info.plist) skip the check.
+- Releases are built by the Release workflow on a `v*` tag or a manual run: tests, universal build, Developer ID signature from repository secrets in a throwaway keychain, notarization, staple, GitHub release. It refuses to publish without the signing secrets, since an unsigned DMG is blocked by Gatekeeper.
 
 ## Graph
 - Lanes never move sideways. A freed lane leaves a hole that the next branch reuses. Only edges touching a node are diagonal, so there are no confusing crossings.

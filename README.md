@@ -38,6 +38,7 @@
 - **CI/CD tab**, laid out like GitLab: the latest pipelines or workflow runs with their stage graph, jobs by stage, logs, retry and cancel.
 - **Several accounts**: Settings shows the `gh` and `glab` logins and signs in through Terminal; a second account on the same host is added with a token kept in the Keychain and picked per repository.
 - **AI code review**: reviews the current branch against a base (committed and uncommitted changes), shows each comment under its line in the diff, and applies suggested fixes in one click before committing them. Pick the provider in Settings: Anthropic or OpenAI with your account login (through the `claude` or `codex` CLI, which Fourchette offers to install) or an API key, Google with an API key, or a local model (LM Studio, Ollama or any OpenAI-compatible server). Keys stay in the Keychain.
+- **Update notice**: when a newer release is out, the top bar offers it; a click downloads the DMG.
 - **File history and blame**, following renames, from any file's context menu.
 - **Search** commits by message, author or hash.
 - **Tabs** for several repositories, recent repositories, drag a folder onto the window to open it.
