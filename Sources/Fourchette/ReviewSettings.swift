@@ -94,6 +94,18 @@ enum Keychain {
     [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service, kSecAttrAccount as String: account]
   }
 
+  /// Whether a value is saved, without reading it: only reading the secret asks the user (for builds signed
+  /// differently from the one that saved it), so checks that run on their own use this.
+  static func contains(_ account: String) -> Bool {
+    var q = query(account)
+    q[kSecReturnAttributes as String] = true
+    q[kSecMatchLimit as String] = kSecMatchLimitOne
+    var item: CFTypeRef?
+    let status = SecItemCopyMatching(q as CFDictionary, &item)
+    if status != errSecSuccess && status != errSecItemNotFound { NSLog("keychain: lookup failed with status \(status)") }
+    return status == errSecSuccess
+  }
+
   static func read(_ account: String) -> String? {
     var q = query(account)
     q[kSecReturnData as String] = true

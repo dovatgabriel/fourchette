@@ -48,7 +48,8 @@ final class ReviewCatalog {
       guard await ReviewCLI.status(of: provider) == .signedIn else { return nil }
       return provider.allowsDefaultModel ? [""] : provider.suggestedModels
     }
-    if provider.needsKey { return (Keychain.read(provider.rawValue) ?? "").isEmpty ? nil : provider.suggestedModels }
+    // Presence only: reading the key here would ask for the Keychain password on every refresh.
+    if provider.needsKey { return Keychain.contains(provider.rawValue) ? provider.suggestedModels : nil }
     guard let url = ReviewSettings.baseURL(for: provider) else { return nil }
     do {
       return try await APIReviewer.localModels(baseURL: url)
