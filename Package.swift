@@ -10,9 +10,11 @@ let package = Package(
     targets: [
         // Everything that touches git: process execution, parsing, models, graph layout. No UI.
         .target(name: "GitKit"),
+        // Full-screen terminal drawing and keys for the `fourchette` command. No dependency, no git.
+        .target(name: "TerminalKit"),
         .executableTarget(
             name: "Fourchette",
-            dependencies: ["GitKit"],
+            dependencies: ["GitKit", "TerminalKit"],
             // Cascadia Code (SIL OFL 1.1, license alongside), the default UI and code font; provider marks (CC0).
             resources: [.copy("Resources/Fonts"), .copy("Resources/AppIcon.icns"), .copy("Resources/ProviderIcons")]
         ),
@@ -21,5 +23,6 @@ let package = Package(
             dependencies: ["GitKit"],
             resources: [.copy("Fixtures")]
         ),
+        .testTarget(name: "TerminalKitTests", dependencies: ["TerminalKit"]),
     ]
 )
