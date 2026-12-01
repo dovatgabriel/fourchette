@@ -65,6 +65,15 @@ The same app runs full screen in a terminal: history and diffs, local changes (s
 
 Press <kbd>?</kbd> for every key. Commit messages, comments and new issues open in your `$EDITOR`, like `git commit`.
 
+| Key | Action |
+| --- | --- |
+| <kbd>1</kbd>…<kbd>7</kbd> | Local changes, History, Requests, Issues, CI/CD, Review, Accounts |
+| <kbd>Tab</kbd> / <kbd>←</kbd> <kbd>→</kbd> | Sidebar, list, detail |
+| <kbd>↩</kbd> | Actions on the selected item |
+| <kbd>F</kbd> <kbd>U</kbd> <kbd>P</kbd> | Fetch, pull, push |
+| <kbd>⌃</kbd><kbd>T</kbd> <kbd>⌃</kbd><kbd>W</kbd> <kbd>{</kbd> <kbd>}</kbd> | Open, close, switch tabs (started outside a repository) |
+| <kbd>?</kbd> / <kbd>q</kbd> | All keys / quit |
+
 ## Keyboard
 
 | Shortcut | Action |

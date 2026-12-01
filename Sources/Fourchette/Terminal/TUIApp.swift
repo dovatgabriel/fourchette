@@ -126,19 +126,11 @@ final class TUIApp {
   @discardableResult
   func runInteractive(_ command: String, arguments: [String] = []) -> Int32 {
     var status: Int32 = -1
+    let shell = ProcessInfo.processInfo.environment["SHELL"] ?? "/bin/zsh"
     term.suspend {
-      let process = Process()
-      process.executableURL = URL(fileURLWithPath: ProcessInfo.processInfo.environment["SHELL"] ?? "/bin/zsh")
-      process.arguments = ["-lc", command, "fourchette"] + arguments
-      process.currentDirectoryURL = repo.root
-      do {
-        try process.run()
-        process.waitUntilExit()
-        status = process.terminationStatus
-      } catch {
-        repo.error = "Couldn't run \(command): \(error.localizedDescription)"
-      }
+      status = Terminal.runForeground(shell, ["-lc", command, "fourchette"] + arguments, in: repo.root.path)
     }
+    if status == -1 { repo.error = "Couldn't run \(command)" }
     return status
   }
 

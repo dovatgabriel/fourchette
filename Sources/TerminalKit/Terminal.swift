@@ -16,6 +16,8 @@ public final class Terminal {
   private let reader = InputReader()
   private var signals: [DispatchSourceSignal] = []
   private var last: Canvas?
+  /// Another program owns the terminal: a Ctrl-C meant for it mustn't quit us too.
+  private var suspended = false
 
   public init() {}
 
@@ -34,7 +36,8 @@ public final class Terminal {
     for sig in [SIGINT, SIGTERM, SIGHUP] {
       signal(sig, SIG_IGN)
       let source = DispatchSource.makeSignalSource(signal: sig, queue: .main)
-      source.setEventHandler {
+      source.setEventHandler { [weak self] in
+        if MainActor.assumeIsolated({ self?.suspended == true }) { return }
         TerminalState.restore()
         exit(128 + sig)
       }
@@ -63,13 +66,44 @@ public final class Terminal {
   /// Hands the terminal to another program (an editor, a login prompt), then takes it back and redraws everything.
   public func suspend(_ body: () throws -> Void) rethrows {
     reader.paused = true
+    suspended = true
     TerminalState.restore()
     defer {
       enter()
       last = nil
       listen()
+      // Signal handlers queued while the other program ran come first on the main queue, and are skipped.
+      DispatchQueue.main.async { MainActor.assumeIsolated { self.suspended = false } }
     }
     try body()
+  }
+
+  /// Runs a program in the foreground, in our process group so it may use the terminal (Foundation's Process starts
+  /// a new group, where an editor is stopped as soon as it touches the terminal), with default signal handling.
+  /// Returns its exit status, -1 when it couldn't start.
+  public static func runForeground(_ path: String, _ arguments: [String], in directory: String) -> Int32 {
+    var attributes = posix_spawnattr_t(nil as OpaquePointer?)
+    posix_spawnattr_init(&attributes)
+    defer { posix_spawnattr_destroy(&attributes) }
+    var defaults = sigset_t()
+    sigemptyset(&defaults)
+    for sig in [SIGINT, SIGTERM, SIGHUP, SIGQUIT, SIGWINCH, SIGTSTP, SIGPIPE] { sigaddset(&defaults, sig) }
+    var empty = sigset_t()
+    sigemptyset(&empty)
+    posix_spawnattr_setsigdefault(&attributes, &defaults)
+    posix_spawnattr_setsigmask(&attributes, &empty)
+    posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_SETSIGDEF | POSIX_SPAWN_SETSIGMASK))
+    var actions = posix_spawn_file_actions_t(nil as OpaquePointer?)
+    posix_spawn_file_actions_init(&actions)
+    defer { posix_spawn_file_actions_destroy(&actions) }
+    posix_spawn_file_actions_addchdir_np(&actions, directory)
+    var argv = ([path] + arguments).map { strdup($0) } + [nil]
+    defer { argv.forEach { free($0) } }
+    var pid = pid_t()
+    guard posix_spawn(&pid, path, &actions, &attributes, &argv, environ) == 0 else { return -1 }
+    var status: Int32 = 0
+    while waitpid(pid, &status, 0) == -1 && errno == EINTR {}
+    return (status & 0x7F) == 0 ? (status >> 8) & 0xFF : 128 + (status & 0x7F)
   }
 
   public func draw(_ canvas: Canvas) {
