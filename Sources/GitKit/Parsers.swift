@@ -169,6 +169,33 @@ public enum GitParse {
     return st
   }
 
+  // MARK: blame --line-porcelain
+
+  /// Each line is a header block ("<sha> <orig> <final> …", "author …", "author-time …") then "\t<text>".
+  public static func blame(_ output: String) -> [BlameLine] {
+    var result: [BlameLine] = []
+    var sha = "", author = "", time: TimeInterval = 0, number = 0
+    // Raw LF split keeps CRLF lines' "\r" in the text, like diffs.
+    for raw in output.utf8.split(separator: 10, omittingEmptySubsequences: false) {
+      let line = Substring(raw)
+      if line.hasPrefix("\t") {
+        result.append(
+          BlameLine(sha: sha, author: author, date: Date(timeIntervalSince1970: time), line: number, text: String(line.dropFirst())))
+      } else if line.hasPrefix("author ") {
+        author = String(line.dropFirst(7))
+      } else if line.hasPrefix("author-time ") {
+        time = TimeInterval(line.dropFirst(12)) ?? 0
+      } else {
+        let parts = line.split(separator: " ")
+        if parts.count >= 3, parts[0].count >= 40, parts[0].allSatisfy(\.isHexDigit) {
+          sha = String(parts[0])
+          number = Int(parts[2]) ?? 0
+        }
+      }
+    }
+    return result
+  }
+
   // MARK: unified diff
 
   public static func diff(_ output: String) -> [FileDiff] {

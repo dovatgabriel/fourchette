@@ -1,12 +1,24 @@
 import GitKit
 import SwiftUI
 
+/// Stages or unstages from the diff: a whole hunk, or only the lines picked in it.
+struct HunkAction {
+  let verb: String
+  let perform: (_ hunk: Int, _ lines: Set<Int>?) -> Void
+}
+
 /// Unified or side-by-side diff of one file. Large files start folded.
 struct DiffView: View {
   @Environment(\.theme) private var theme
   let file: FileDiff
+  var hunkAction: HunkAction? = nil
+  var folds = true
+  /// Extra content under a line of the new version, e.g. review comments.
+  var accessory: ((DiffLine) -> AnyView?)? = nil
   @AppStorage("diffSplit") private var split = false
   @State private var expanded = false
+  /// Lines picked for partial staging, by hunk. Clicking a changed line in the unified view toggles it.
+  @State private var picked: [Int: Set<Int>] = [:]
   @State private var viewport: CGFloat = 400
 
   static let foldThreshold = 400
@@ -19,8 +31,8 @@ struct DiffView: View {
           .lineLimit(1).truncationMode(.head).textSelection(.enabled)
         Spacer(minLength: 0)
         HStack(spacing: theme.s3) {
-          toggle("Unified", on: !split) { split = false }
-          toggle("Split", on: split) { split = true }
+          toggle("Unified", on: !split) { split = false }.help("Old and new lines in one column")
+          toggle("Split", on: split) { split = true }.help("Old version left, new version right")
         }
       }
       .font(theme.small)
@@ -29,7 +41,7 @@ struct DiffView: View {
         note("Binary file")
       } else if file.hunks.isEmpty {
         note(file.change.kind == .renamed ? "Renamed without changes" : "No content changes")
-      } else if lineCount > Self.foldThreshold && !expanded {
+      } else if folds && lineCount > Self.foldThreshold && !expanded {
         VStack(alignment: .leading, spacing: theme.s2) {
           note("Large diff · \(lineCount.formatted()) lines")
           TextButton(title: "Show diff") { withAnimation(theme.appear) { expanded = true } }
@@ -37,21 +49,34 @@ struct DiffView: View {
       } else {
         ScrollView(.horizontal) {
           LazyVStack(alignment: .leading, spacing: 0) {
-            ForEach(Array(file.hunks.enumerated()), id: \.offset) { _, hunk in
-              Text(hunk.header).font(theme.codeSmall).foregroundStyle(theme.textTertiary)
-                .padding(.leading, split ? theme.s3 : 92).padding(.vertical, theme.s1)
+            ForEach(Array(file.hunks.enumerated()), id: \.offset) { h, hunk in
+              HStack(spacing: theme.s3) {
+                Text(hunk.header).font(theme.codeSmall).foregroundStyle(theme.textTertiary)
+                if let hunkAction { hunkButton(hunkAction, hunk: h) }
+              }
+              .padding(.leading, split ? theme.s3 : 92).padding(.vertical, theme.s1)
               if split {
-                ForEach(Array(SplitRow.pair(hunk.lines).enumerated()), id: \.offset) { _, row in
-                  SplitLine(row: row, path: file.path, sideWidth: max(320, viewport / 2))
+                // Row ids carry the hunk: bare offsets repeat across hunks and the lazy stack then drops a row.
+                ForEach(Array(SplitRow.pair(hunk.lines).enumerated()).map { (id: "\(h)-\($0.offset)", row: $0.element) }, id: \.id) { _, row in
+                  // Exactly half each, so the right column never runs past the pane; long lines clip inside their side.
+                  SplitLine(row: row, path: file.path, sideWidth: viewport / 2)
+                  if let line = row.right, let extra = accessory?(line) { extra.frame(maxWidth: viewport, alignment: .leading) }
                 }
               } else {
-                ForEach(Array(hunk.lines.enumerated()), id: \.offset) { _, line in
-                  UnifiedLine(line: line, path: file.path)
+                ForEach(Array(hunk.lines.enumerated()).map { (id: "\(h)-\($0.offset)", index: $0.offset, line: $0.element) }, id: \.id) { _, i, line in
+                  UnifiedLine(line: line, path: file.path, picked: picked[h]?.contains(i) == true)
+                    .onTapGesture {
+                      guard hunkAction != nil, line.kind == .added || line.kind == .removed else { return }
+                      picked[h, default: []].formSymmetricDifference([i])
+                    }
+                  if let extra = accessory?(line) { extra.frame(maxWidth: viewport, alignment: .leading) }
                 }
               }
             }
           }
           .padding(.vertical, theme.s1)
+          // Not while lines can be picked: selectable text swallows the click that picks a line.
+          .selectable(hunkAction == nil)
           // At least as wide as the viewport so line tints span the whole row.
           .frame(minWidth: viewport, alignment: .leading)
         }
@@ -63,6 +88,18 @@ struct DiffView: View {
         .background(theme.surface, in: RoundedRectangle(cornerRadius: theme.radius))
       }
     }
+    .onChange(of: file) { picked = [:] }
+  }
+
+  private func hunkButton(_ action: HunkAction, hunk: Int) -> some View {
+    let lines = picked[hunk] ?? []
+    let title = lines.isEmpty ? "\(action.verb) Hunk" : "\(action.verb) \(lines.count == 1 ? "Line" : "\(lines.count) Lines")"
+    return Button(title) {
+      action.perform(hunk, lines.isEmpty ? nil : lines)
+      picked = [:]
+    }
+    .buttonStyle(.plain).font(theme.small).foregroundStyle(theme.accent)
+    .help(lines.isEmpty ? "Click changed lines to pick only some of them" : "")
   }
 
   private func toggle(_ title: String, on: Bool, action: @escaping () -> Void) -> some View {
@@ -78,10 +115,17 @@ struct DiffView: View {
   }
 }
 
+extension View {
+  @ViewBuilder fileprivate func selectable(_ on: Bool) -> some View {
+    if on { textSelection(.enabled) } else { self }
+  }
+}
+
 private struct UnifiedLine: View {
   @Environment(\.theme) private var theme
   let line: DiffLine
   let path: String
+  var picked = false
 
   var body: some View {
     if line.kind == .noNewline {
@@ -104,7 +148,12 @@ private struct UnifiedLine: View {
     .font(theme.code)
     .frame(height: theme.codeLineHeight)
     .frame(maxWidth: .infinity, alignment: .leading)
-    .background(background)
+    // An explicit Rectangle: a bare color takes the container's rounded shape, which splits a run of lines into pills.
+    .background(background, in: Rectangle())
+    .overlay(alignment: .leading) {
+      if picked { Rectangle().fill(theme.accent).frame(width: 3) }
+    }
+    .contentShape(Rectangle())
   }
 
   private func number(_ n: Int?) -> some View {
@@ -192,7 +241,7 @@ private struct SplitLine: View {
     .frame(width: sideWidth, alignment: .leading)
     .clipped()
     .background(
-      line?.kind == .added ? theme.diffAdded : line?.kind == .removed ? theme.diffRemoved : .clear)
+      line?.kind == .added ? theme.diffAdded : line?.kind == .removed ? theme.diffRemoved : .clear, in: Rectangle())
   }
 }
 

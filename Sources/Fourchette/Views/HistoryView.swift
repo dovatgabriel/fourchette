@@ -26,6 +26,7 @@ struct HistoryView: View {
                             Image(systemName: "xmark.circle.fill").font(.system(size: theme.iconSize)).foregroundStyle(theme.textTertiary)
                         }
                         .buttonStyle(.plain)
+                        .help("Clear filter")
                         .accessibilityLabel("Clear filter")
                     }
                 }
@@ -34,6 +35,7 @@ struct HistoryView: View {
                 .background(theme.hover, in: RoundedRectangle(cornerRadius: theme.radius))
                 Spacer(minLength: 0)
                 Text(countLabel).font(theme.small).foregroundStyle(theme.textTertiary)
+                ReviewButton(repo: repo)
             }
             .padding(.horizontal, theme.s4)
             .frame(height: 48)
@@ -77,6 +79,8 @@ struct CommitTable: NSViewRepresentable {
         table.target = context.coordinator
         table.action = #selector(Coordinator.rowClicked)
         table.setAccessibilityLabel("Commits")
+        table.menu = NSMenu()
+        table.menu?.delegate = context.coordinator
 
         let scroll = NSScrollView()
         scroll.documentView = table
@@ -104,7 +108,7 @@ struct CommitTable: NSViewRepresentable {
     }
 
     @MainActor
-    final class Coordinator: NSObject, NSTableViewDataSource, NSTableViewDelegate {
+    final class Coordinator: NSObject, NSTableViewDataSource, NSTableViewDelegate, NSMenuDelegate {
         let repo: Repository
         var theme = Theme()
         var columns = CommitRow.Columns(width: 800)
@@ -121,6 +125,7 @@ struct CommitTable: NSViewRepresentable {
             self.repo = repo
             super.init()
             observe()
+            observeCI()
             keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
                 guard let self else { return event }
                 // Local monitors run on the main thread; NSEvent just isn't marked Sendable.
@@ -136,7 +141,8 @@ struct CommitTable: NSViewRepresentable {
 
         /// ↑/↓ change the selected commit even when focus is in the detail pane; text fields keep their arrows.
         private func handleArrow(_ event: NSEvent) -> Bool {
-            guard let table, let window = table.window, event.window === window,
+            // An open review keeps its arrows for scrolling; moving the selection would replace it with a commit.
+            guard !repo.detailShowsReview, let table, let window = table.window, event.window === window,
                   event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty,
                   !(window.firstResponder is NSTextView), !items.isEmpty else { return false }
             let delta: Int
@@ -159,6 +165,15 @@ struct CommitTable: NSViewRepresentable {
                 _ = repo.remoteNames
             } onChange: { [weak self] in
                 Task { @MainActor in self?.sync(); self?.observe() }
+            }
+        }
+
+        /// Pipeline badges change without the list changing: redraw the visible rows only.
+        private func observeCI() {
+            withObservationTracking {
+                _ = repo.ci?.statuses; _ = repo.ci?.pipelines; _ = repo.ci?.changeRequests
+            } onChange: { [weak self] in
+                Task { @MainActor in self?.refreshVisibleRows(); self?.observeCI() }
             }
         }
 
@@ -225,6 +240,7 @@ struct CommitTable: NSViewRepresentable {
             let graph = repo.searchResults == nil && row < repo.graph.count ? repo.graph[row] : nil
             return AnyView(CommitRow(commit: commit, graph: graph, graphWidth: repo.searchResults == nil ? repo.graphWidth : 0,
                                      decorations: commit.decorations(remotes: repo.remoteNames),
+                                     ci: repo.ci?.status(of: commit.sha),
                                      selected: commit.sha == repo.selectedSHA, columns: columns)
                 .environment(\.theme, theme))
         }
@@ -240,6 +256,11 @@ struct CommitTable: NSViewRepresentable {
             UserDefaults.standard.set(true, forKey: "detailVisible")
         }
 
+        func menuNeedsUpdate(_ menu: NSMenu) {
+            guard let row = table?.clickedRow, row >= 0, row < items.count else { return menu.removeAllItems() }
+            ActionMenuItem.fill(menu, with: RefMenus.commit(items[row], repo: repo))
+        }
+
         func tableViewSelectionDidChange(_ notification: Notification) {
             guard !syncingSelection, let table, table.selectedRow >= 0, table.selectedRow < items.count else { return }
             repo.selectedSHA = items[table.selectedRow].sha
@@ -253,6 +274,7 @@ struct CommitRow: View {
     let graph: GraphRow?
     let graphWidth: Int
     let decorations: [Decoration]
+    var ci: CIStatus? = nil
     let selected: Bool
     let columns: Columns
     @State private var hovering = false
@@ -298,6 +320,10 @@ struct CommitRow: View {
                 Text(RelativeDate.short(commit.authorDate)).foregroundStyle(theme.textTertiary).lineLimit(1)
                     .frame(width: 88, alignment: .leading)
             }
+            Group {
+                if let ci { CIStatusIcon(status: ci) }
+            }
+            .frame(width: 14)
             Text(commit.shortSHA).font(theme.code).foregroundStyle(theme.textTertiary)
                 .frame(width: 64, alignment: .leading)
         }

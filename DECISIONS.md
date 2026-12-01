@@ -16,6 +16,62 @@ Short log of choices that are not obvious from the code.
 - Commit diffs use `--diff-merges=first-parent`: a merge shows what it brought into the branch, as Fork does.
 - Diff text is split on raw LF bytes, so CRLF lines keep their `\r` (Swift treats `\r\n` as one Character).
 - Cancelling the Swift task terminates the git process.
+- `GIT_EDITOR=true` on every call: `merge --continue`, `rebase --continue`… keep git's prepared message instead of waiting on an editor that can't open.
+- `pull` runs bare, so the user's `pull.rebase` / `pull.ff` config decides; git's own message explains divergent branches.
+- A write that leaves a merge, rebase, cherry-pick or revert half done isn't shown as an error: the Local Changes banner takes over (conflict list, continue, abort). In-progress state comes from marker files in the git dir (`MERGE_HEAD`, `rebase-merge`…).
+- Hunk and line staging builds a patch from the parsed hunk and feeds it to `git apply --cached` on stdin. Unselected lines of the side the patch applies to stay as context; the others are dropped. Selected lines move next to their partners so "a → A" picked out of "a b → A B" gives "A b". Only plain modifications get it: new, deleted and renamed files need headers a hunk patch lacks.
+- `branch -d` first; an unmerged branch asks a second time before `-D`.
+
+## CI
+- Off by default, enabled in Settings: it spawns `gh` / `glab` in the background and spends the user's API quota. Toggling applies to every open tab.
+- Pipelines go through the `gh` / `glab` CLIs (`gh api …/check-runs`, `gh pr list`, `glab api projects/:id/pipelines…`): their login is reused. GitHub vs GitLab is decided by "github" / "gitlab" in the `origin` host.
+- The CLIs are looked up in `PATH` plus `/opt/homebrew/bin` and `/usr/local/bin`, since an app launched from Finder gets a minimal `PATH`.
+- GitHub status rolls up check runs and workflow runs: a job that `needs` another only becomes a check run once queued, while its workflow run stays in progress in between.
+- Badges cost one call: the 100 latest workflow runs (GitHub) or pipelines (GitLab), plus the check rollup that `gh pr list` returns per PR. Jobs are loaded only for the commit open in the detail pane, which shows a Checks section only when that commit had CI.
+- Polling: every 10 s while a pipeline is pending/running or for 2 min after refs move (the provider needs a few seconds to register a pushed pipeline), every 60 s otherwise, never while the app is in the background.
+- Job logs show the last 400 lines; on GitHub only failed steps when the job failed.
+
+## Code review
+- Ported from Nitpick's review: the branch is diffed from its merge-base with the base to the working tree (untracked files left out), lockfiles / secrets / generated / vendored files are filtered out, and the prompt numbers every line with its new-file number.
+- Runs `claude -p` so the user's Claude login is used and no key is stored. Isolated from the user's own Claude setup: `--setting-sources ""` (no hooks, plugins or CLAUDE.md), `--strict-mcp-config`, `--system-prompt` replaced, tools limited to Read/Grep/Glob with Read deny rules on secret files, no saved session. `--bare` is not an option: it never reads the claude.ai login.
+- The answer comes back as `structured_output` validated against a JSON schema (`--json-schema`), so there is no lenient JSON scraping.
+- Each comment carries a verbatim copy of its lines; it is re-anchored on that copy, falls back to a whole-file comment when it can't be found, and Apply refuses rather than guess. After an apply, the file's other comments are re-anchored on the new content.
+- Symlinked files are never read for a review: the target may be a secret outside the repository, and applying a suggestion would replace the link with a plain file.
+- Reviews live in memory only; a new review replaces the previous one.
+- Each file shows only its diff lines within 3 lines of a comment, regrouped into hunks: a new or rewritten file would otherwise show whole.
+- A comment copies as a prompt (place, severity, message, suggestion) to paste into a coding agent that already has the repository open; nothing can push text into a running CLI session.
+- The review opens in the detail pane from the Review button at the top right of the history, as one column (summary, then each file with comments, its diff carrying them). Picking a commit brings its detail back.
+- Providers are grouped by vendor, login before key: Anthropic (Claude Code CLI or API key), OpenAI (Codex CLI or API key), Google (API key only: Google moved personal-account logins from Gemini CLI to another tool, and Gemini CLI has neither a schema nor a read-only mode), Local (any OpenAI-compatible server: LM Studio, Ollama's `/v1`).
+- Login providers drive the vendor's CLI with its saved login, so no key is stored. Codex runs `codex exec --sandbox read-only --ignore-user-config --ephemeral --output-schema … --output-last-message …` with the prompt on stdin. Unlike Claude Code it has no per-file deny rules: the prompt asks it to stay away from secrets.
+- A missing CLI is installed from Settings with `brew install --cask claude-code|codex` (plain binaries, no password); sign-in opens Terminal through a throwaway `.command` file, so no Automation permission is needed. The status is checked again whenever the app becomes active.
+- HTTP providers get one request in their structured-output mode (`output_config.format`, `response_format: json_schema`, `responseJsonSchema`) with the same schema, and no file tools.
+- Anthropic API requests set `effort: high` and opt into `fallbacks: "default"` (beta `server-side-fallback-2026-07-01`) except on Haiku, which has no server-side fallback.
+- API keys live in the login Keychain (generic password per provider, accessible when unlocked), never in UserDefaults. A local model's context length is set in the server (LM Studio when loading, Ollama's model settings); 32k or more fits a typical branch.
+- Vendor marks are Simple Icons SVGs (CC0) rendered by `NSImage` as template images; Local uses a system symbol.
+
+## Pull requests & issues
+- Two sidebar entries under Local Changes and All Commits, shown whenever the remote is on GitHub / GitLab and its CLI is installed, CI on or off: they reuse the CLI login and spawn nothing until opened.
+- Lists and details: `gh pr|issue list/view --json` on GitHub, the REST API through `glab api` on GitLab (system notes dropped). Actions go through the CLI subcommands (`comment`/`note`, `close`, `reopen`, `merge`, `ready`/`update --draft`, `review`/`approve`, `checkout`, `issue create`).
+- Loaded on demand and after each action, never polled. 100 most recently updated items per list. The open requests' check badges come from the same listing when CI is on; the sidebar lists them only in the tab.
+- A request's diff comes from `gh pr diff` / `glab mr diff --raw` and goes through the same parser and `DiffView` as commits.
+- Merge and close ask first; GitLab merges with `--auto-merge=false` so it merges now instead of waiting on the pipeline. GitLab has no "request changes": only approve/revoke.
+- Comment bodies render inline markdown only. Inline review threads, label/assignee editing and creating requests are left to the browser.
+- Laid out like GitHub: list rows with state icon, title, colored labels, checks, review decision and author, plus hover actions and a context menu with every action; the detail has a solid state pill, a timeline of comment cards, a merge box (draft, conflicts, reviews, checks, then a merge button remembering its method) and a composer that can close or reopen with the comment.
+- Approve and request changes are hidden on the viewer's own requests: both forges refuse them. The viewer comes from `gh api user` / `glab api user`.
+- A request's files sit beside the diff when the pane is at least 640 pt wide, stacked otherwise.
+- Merge is a green split button in the header and the merge box: a click merges with the last method used (asking first), the arrow picks another. It stays locked while the draft flag is on or the checks still run.
+- Each action button shows a spinner in place of its title while it runs; the other actions wait meanwhile.
+- Descriptions and comments render headings, list items, quotes and fenced code as blocks, the rest as inline markdown; HTML comments are hidden like on the forges.
+
+## CI/CD tab
+- A sidebar entry beside Pull Requests and Issues, CI setting on or off, through the same CLI login. Laid out like GitLab's pipeline table: status with duration and age, pipeline number, commit title, ref and sha, who ran it, a stage graph, and actions.
+- The 50 latest pipelines (GitHub: workflow runs). Jobs load per row as it comes on screen, for its stage graph, then stay cached; only running ones are read again. The list refreshes every 10 s while the tab is open and something runs.
+- The detail has GitLab's tabs: the pipeline graph (one column per stage, GitHub jobs in a single column), all jobs, failed jobs. A click on a finished job opens its log; retry and cancel act on the pipeline (GitHub: `gh run rerun --failed`, `gh run cancel`).
+
+## Accounts
+- Settings shows who `gh` and `glab` are signed in as (`auth status`) and opens `gh|glab auth login` in Terminal through the same `.command` file as the review CLIs.
+- glab keeps one account per host, so a second account on the same host is added with a personal access token, checked by asking the forge who it belongs to. Tokens go in the login Keychain, never UserDefaults; the CLI then runs with `GITLAB_TOKEN` (or `GH_TOKEN` / `GH_ENTERPRISE_TOKEN`) for that repository only.
+- The account is picked per repository (host + project) from the list header and applies to lists, actions and CI.
 
 ## Graph
 - Lanes never move sideways. A freed lane leaves a hole that the next branch reuses. Only edges touching a node are diagonal, so there are no confusing crossings.
@@ -35,17 +91,17 @@ Short log of choices that are not obvious from the code.
 - Graph density follows Fork: 22 pt rows (18 compact), 10 pt between lanes, 2.5 pt node radius (2 compact), 1.25 pt lines, 16 pt badges.
 
 ## App shell
-- Custom tab bar in a hidden title bar (one tab per repo, like Fork). Open tabs are restored at launch; up to 12 recents.
+- Custom tab bar in a hidden title bar (one tab per repo, like Fork). Only the top bar drags the window: a draggable background turns every drag over text into a window move, so nothing could be selected. Open tabs are restored at launch; up to 12 recents.
 - History list is an `NSTableView` (virtualized, fixed row height) whose cells host a reused SwiftUI row; the graph is drawn per row in a `Canvas`. 50k commits: first page on screen in ~0.12 s, full history in ~1.6 s (release build).
 - Avatars are local initials on a muted color derived from the email. No Gravatar: it would send every author's email hash to a third party.
 - Layout under pressure: the detail pane takes at most 55% of the space; secondary columns step aside (author name < 720 pt, avatar < 560 pt, date < 440 pt); the sidebar auto-hides below 900 pt.
-- Diffs: one file at a time (the selected one), files over 400 lines start folded. Syntax tinting covers keywords, strings and comments only.
+- Diffs: one file at a time (the selected one), files over 400 lines start folded. Syntax tinting covers keywords, strings and comments only. Split view gives each side exactly half the pane (long lines clip within their side), and row ids carry their hunk: offsets alone repeat across hunks and the lazy stack then drops a row.
 - App icon: `Assets/AppIcon.svg` → `scripts/make-icon.sh` → `AppIcon.icns`, set at runtime too so `swift run` shows it in the Dock.
 - `scripts/bundle.sh` builds `build/Fourchette.app`, ad-hoc signed. The SwiftPM resource bundle lives in `Contents/Resources` (`AppResources.bundle` looks there first) because codesign rejects extra files at the .app root.
 - Bundle id `ch.gabrieldovat.fourchette` (personal project).
 - `scripts/make-dmg.sh` wraps the app in `build/Fourchette.dmg` with an Applications shortcut (`hdiutil`, no third-party tool). With a Developer ID Application certificate it signs with hardened runtime, then notarizes (`notarytool`, keychain profile `fourchette`) and staples, so the DMG opens on any Mac without warnings.
 - `scripts/release.sh <version>` tags, pushes and creates a GitHub release with that DMG. The asset keeps a stable name so the README links to `releases/latest/download/Fourchette.dmg`.
-- Debug aids: `FOURCHETTE_SNAPSHOT=<png>` (+ `FOURCHETTE_SNAPSHOT_SIZE=WxH`) renders the window to a PNG; `FOURCHETTE_TIMING=1` logs history load times. `scripts/make-big-repo.py` builds a 50k-commit repo.
+- Debug aids: `FOURCHETTE_SNAPSHOT=<png>` (+ `FOURCHETTE_SNAPSHOT_SIZE=WxH`) renders the window to a PNG; `FOURCHETTE_SIDEBAR=pullRequests|issues|pipelines` opens that entry at launch; `FOURCHETTE_TIMING=1` logs history load times. `scripts/make-big-repo.py` builds a 50k-commit repo.
 - Selected commit row: neutral white/black lift (8% / 7%) instead of an accent tint, so lane colors stay readable; the accent tint is kept for the HEAD badge. Dark tertiary text raised to `#8F8F98` to stay AA on the selected row.
 - Detail pane: cross-fades (200 ms, ease-out, 4 pt rise) and keeps the previous commit on screen until the next one has loaded, so there is no blank flash. Toggle with ⌘B, the top-bar icon or its own ×.
 - Open the current commit in its own window with **⇧⌘M** (not ⌘M, which is the system-wide Minimize). The window loads independently and can walk parents.

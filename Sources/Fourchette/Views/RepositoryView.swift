@@ -28,6 +28,31 @@ struct RepositoryView: View {
                 switch repo.sidebar {
                 case .localChanges:
                     LocalChangesView(repo: repo)
+                case .pullRequests, .issues:
+                    if let forge = repo.forge {
+                        HStack(spacing: 0) {
+                            ForgeListView(repo: repo, model: forge)
+                                .frame(minWidth: 240, maxWidth: .infinity)
+                                .background(theme.surface)
+                            ResizeHandle(width: $detailWidth, range: 320...900)
+                            ForgeDetailView(repo: repo, model: forge)
+                                .frame(width: detail)
+                                .background(theme.surfaceRaised)
+                        }
+                        .id(repo.sidebar)
+                    }
+                case .pipelines:
+                    if let pipelines = repo.pipelines {
+                        HStack(spacing: 0) {
+                            PipelineListView(model: pipelines)
+                                .frame(minWidth: 240, maxWidth: .infinity)
+                                .background(theme.surface)
+                            ResizeHandle(width: $detailWidth, range: 320...900)
+                            PipelineDetailView(model: pipelines)
+                                .frame(width: detail)
+                                .background(theme.surfaceRaised)
+                        }
+                    }
                 default:
                     HStack(spacing: 0) {
                         HistoryView(repo: repo)
@@ -35,7 +60,13 @@ struct RepositoryView: View {
                             .background(theme.surface)
                         if detailVisible {
                             ResizeHandle(width: $detailWidth, range: 320...900)
-                            CommitDetailView(repo: repo) { withAnimation(theme.appear) { detailVisible = false } }
+                            Group {
+                                if repo.detailShowsReview {
+                                    ReviewPanel(repo: repo) { withAnimation(theme.appear) { detailVisible = false; repo.detailShowsReview = false } }
+                                } else {
+                                    CommitDetailView(repo: repo) { withAnimation(theme.appear) { detailVisible = false } }
+                                }
+                            }
                                 .frame(width: detail)
                                 .background(theme.surfaceRaised)
                                 .transition(.move(edge: .trailing).combined(with: .opacity))
@@ -47,6 +78,14 @@ struct RepositoryView: View {
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { totalWidth = $0 }
         .animation(theme.appear, value: detailVisible)
+        .sheet(item: $repo.prompt) { PromptSheet(prompt: $0) }
+        .sheet(item: $repo.inspectedFile) { FileInspectorView(repo: repo, file: $0) }
+        .confirmationDialog(repo.confirmation?.title ?? "", isPresented: Binding(
+            get: { repo.confirmation != nil }, set: { if !$0 { repo.confirmation = nil } }), presenting: repo.confirmation
+        ) { c in
+            Button(c.confirm, role: .destructive) { Task { await c.run() } }
+            Button("Cancel", role: .cancel) {}
+        } message: { Text($0.message) }
         .background {
             Button("Toggle Sidebar") { withAnimation(theme.appear) { sidebarVisible.toggle() } }
                 .keyboardShortcut("s", modifiers: [.command, .control])

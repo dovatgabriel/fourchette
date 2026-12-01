@@ -23,7 +23,9 @@ struct CommitDetailView: View {
             // Keep showing the previous commit until the next one has loaded, then cross-fade: no blank flash.
             ZStack {
                 if let d = repo.detail {
-                    CommitDetailContent(detail: d, files: repo.files, selectedFile: $repo.selectedFile) { repo.selectedSHA = $0 }
+                    CommitDetailContent(detail: d, files: repo.files, selectedFile: $repo.selectedFile,
+                                        fileActions: FileAction.inspect(repo, revision: d.sha),
+                                        checks: repo.ci.map { ChecksView(monitor: $0, sha: d.sha) }) { repo.selectedSHA = $0 }
                         .id(d.sha)
                         .transition(.asymmetric(insertion: .opacity.combined(with: .offset(y: 4)), removal: .opacity))
                 }
@@ -48,6 +50,8 @@ struct CommitDetailContent: View {
     let detail: CommitDetail
     let files: [FileDiff]
     @Binding var selectedFile: String?
+    var fileActions: [FileAction] = []
+    var checks: ChecksView? = nil
     let selectParent: (String) -> Void
 
     var body: some View {
@@ -55,9 +59,10 @@ struct CommitDetailContent: View {
             VStack(alignment: .leading, spacing: theme.s6) {
                 Message(detail: detail)
                 Metadata(detail: detail, selectParent: selectParent)
+                if let checks { checks }
                 FileTree(files: files.map(\.change),
                          stats: Dictionary(files.map { ($0.path, ($0.additions, $0.deletions)) }, uniquingKeysWith: { a, _ in a }),
-                         selection: $selectedFile)
+                         selection: $selectedFile, actions: fileActions)
                 if let file = files.first(where: { $0.path == selectedFile }) {
                     DiffView(file: file).id(detail.sha + file.path)
                 }
@@ -157,7 +162,23 @@ struct FileAction {
     let symbol: String
     let label: String
     var destructive = false
+    /// false: context menu only, no hover icon.
+    var inline = true
     let perform: (FileChange) -> Void
+}
+
+extension FileAction {
+    /// History and blame of a file, at `revision` or in the working tree when nil.
+    @MainActor static func inspect(_ repo: Repository, revision: String?) -> [FileAction] {
+        [
+            FileAction(symbol: "clock", label: "File History", inline: false) {
+                repo.inspectedFile = InspectedFile(path: $0.path, revision: revision, showsBlame: false)
+            },
+            FileAction(symbol: "text.alignleft", label: "Blame", inline: false) {
+                repo.inspectedFile = InspectedFile(path: $0.path, revision: revision, showsBlame: true)
+            },
+        ]
+    }
 }
 
 /// Files grouped under their directory: one dense header per folder, then its files.
@@ -239,9 +260,9 @@ private struct FileRow: View {
         }
         .buttonStyle(.plain)
         .overlay(alignment: .trailing) {
-            if hovering && !actions.isEmpty {
+            if hovering && actions.contains(where: \.inline) {
                 HStack(spacing: 2) {
-                    ForEach(actions, id: \.label) { a in
+                    ForEach(actions.filter(\.inline), id: \.label) { a in
                         InlineIconButton(symbol: a.symbol, label: a.label) { a.perform(file) }
                     }
                 }

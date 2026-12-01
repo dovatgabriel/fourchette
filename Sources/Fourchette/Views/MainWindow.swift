@@ -20,7 +20,6 @@ struct MainWindow: View {
         .foregroundStyle(theme.textPrimary)
         .background(theme.bg)
         .ignoresSafeArea()
-        .background(WindowConfigurator())
         .dropDestination(for: URL.self) { urls, _ in
             Task { for url in urls { await model.open(url) } }
             return !urls.isEmpty
@@ -65,16 +64,20 @@ private struct TopBar: View {
                     detailVisible.toggle()
                 }
                 HStack(spacing: theme.s1) {
-                    // Network actions arrive in phase 2.
-                    IconButton(symbol: "arrow.clockwise", label: "Fetch") {}.disabled(true)
-                    IconButton(symbol: "arrow.down.to.line", label: "Pull") {}.disabled(true)
-                    IconButton(symbol: "arrow.up.to.line", label: "Push") {}.disabled(true)
+                    if let syncing = repo.syncing {
+                        ProgressView().controlSize(.small).help("\(syncing)…")
+                    }
+                    IconButton(symbol: "arrow.clockwise", label: "Fetch") { Task { await repo.fetch() } }
+                    IconButton(symbol: "arrow.down.to.line", label: "Pull") { Task { await repo.pull() } }
+                    IconButton(symbol: "arrow.up.to.line", label: "Push") { Task { await repo.push() } }
                 }
+                .disabled(repo.syncing != nil)
             }
         }
         .padding(.leading, 80)  // traffic lights
         .padding(.trailing, theme.s3)
         .frame(height: 44)
+        .background(WindowDragArea())
     }
 }
 
@@ -95,6 +98,7 @@ private struct TabButton: View {
                         .foregroundStyle(theme.textTertiary)
                 }
                 .buttonStyle(.plain)
+                .help("Close \(repo.name) (⌘W)")
                 .accessibilityLabel("Close \(repo.name)")
             }
         }
@@ -171,12 +175,15 @@ private struct ErrorBanner: View {
     }
 }
 
-/// Lets the window be dragged by its background, since the title bar is hidden.
-private struct WindowConfigurator: NSViewRepresentable {
-    func makeNSView(context: Context) -> NSView {
-        let v = NSView()
-        DispatchQueue.main.async { v.window?.isMovableByWindowBackground = true }
-        return v
+/// Drags the window from the top bar only, since the title bar is hidden. Not the whole background:
+/// that turns every drag over text into a window move, so nothing can be selected.
+private struct WindowDragArea: NSViewRepresentable {
+    final class DragView: NSView {
+        override func mouseDown(with event: NSEvent) {
+            if event.clickCount == 2 { window?.performZoom(nil) } else { window?.performDrag(with: event) }
+        }
     }
+
+    func makeNSView(context: Context) -> NSView { DragView() }
     func updateNSView(_ nsView: NSView, context: Context) {}
 }

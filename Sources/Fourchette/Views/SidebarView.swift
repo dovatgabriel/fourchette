@@ -15,6 +15,19 @@ struct SidebarView: View {
                     SidebarRow(title: "All Commits", symbol: "list.bullet", selected: repo.sidebar == .allCommits) {
                         repo.sidebar = .allCommits
                     }
+                    if let pulls = repo.pullRequests {
+                        SidebarRow(title: pulls.client.provider.requestNoun, symbol: "arrow.triangle.pull", count: repo.ci?.changeRequests.count,
+                                   selected: repo.sidebar == .pullRequests) { repo.sidebar = .pullRequests }
+                    }
+                    if repo.issues != nil {
+                        SidebarRow(title: "Issues", symbol: "smallcircle.filled.circle", selected: repo.sidebar == .issues) {
+                            repo.sidebar = .issues
+                        }
+                    }
+                    if let pipelines = repo.pipelines {
+                        SidebarRow(title: "CI/CD", symbol: "gearshape.2", ci: pipelines.runs.first?.status,
+                                   selected: repo.sidebar == .pipelines) { repo.sidebar = .pipelines }
+                    }
                 }
                 if !repo.branches.isEmpty {
                     Section(title: "Branches") {
@@ -37,7 +50,7 @@ struct SidebarView: View {
                 if !repo.tags.isEmpty {
                     Section(title: "Tags") {
                         ForEach(repo.tags.reversed()) { tag in
-                            RefRow(repo: repo, title: tag.name, sha: tag.sha, depth: 0)
+                            RefRow(repo: repo, title: tag.name, sha: tag.sha, depth: 0, tag: tag)
                         }
                     }
                 }
@@ -50,6 +63,7 @@ struct SidebarView: View {
                                 repo.sidebar = .stash(stash)
                                 repo.selectedSHA = stash.sha
                             }
+                            .contextMenu { MenuItems(items: RefMenus.stash(stash, repo: repo)) }
                         }
                     }
                 }
@@ -110,16 +124,24 @@ private struct RefRow: View {
     let sha: String
     let depth: Int
     var branch: Branch? = nil
+    var tag: Tag? = nil
 
     var body: some View {
         let current = branch?.isHead == true
         let trailing = [branch.flatMap { $0.ahead > 0 ? "↑\($0.ahead)" : nil }, branch.flatMap { $0.behind > 0 ? "↓\($0.behind)" : nil }]
             .compactMap { $0 }.joined(separator: " ")
-        SidebarRow(title: title, trailing: trailing.isEmpty ? nil : trailing, indent: CGFloat(depth) * 14,
-                   emphasized: current, dot: current,
+        SidebarRow(title: title, trailing: trailing.isEmpty ? nil : trailing, ci: repo.ci?.status(of: sha),
+                   indent: CGFloat(depth) * 14, emphasized: current, dot: current,
                    selected: repo.sidebar == .ref(sha: sha, name: title)) {
             repo.sidebar = .ref(sha: sha, name: title)
             repo.selectedSHA = sha
+        }
+        .contextMenu {
+            if let branch {
+                MenuItems(items: RefMenus.branch(branch, repo: repo))
+            } else if let tag {
+                MenuItems(items: RefMenus.tag(tag, repo: repo))
+            }
         }
     }
 }
@@ -133,12 +155,20 @@ private struct Section<Content: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             Button { withAnimation(theme.quick) { expanded.toggle() } } label: {
-                Text(title).font(theme.small).foregroundStyle(theme.textTertiary)
-                    .padding(.horizontal, theme.s2).padding(.bottom, theme.s1)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .contentShape(Rectangle())
+                HStack(spacing: theme.s1) {
+                    Text(title)
+                    Spacer(minLength: 0)
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: theme.iconSize - 3, weight: .semibold))
+                        .rotationEffect(.degrees(expanded ? 90 : 0))
+                }
+                .font(theme.small).foregroundStyle(theme.textTertiary)
+                .padding(.horizontal, theme.s2).padding(.bottom, theme.s1)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .accessibilityLabel("\(title), \(expanded ? "expanded" : "collapsed")")
             if expanded { content }
         }
     }
@@ -167,6 +197,7 @@ struct SidebarRow: View {
     var symbol: String? = nil
     var count: Int? = nil
     var trailing: String? = nil
+    var ci: CIStatus? = nil
     var indent: CGFloat = 0
     var emphasized = false
     var dot = false
@@ -191,6 +222,7 @@ struct SidebarRow: View {
                 Spacer(minLength: 0)
                 if let count, count > 0 { Text("\(count)").font(theme.small).foregroundStyle(theme.textTertiary) }
                 if let trailing { Text(trailing).font(theme.small).foregroundStyle(theme.textTertiary) }
+                if let ci { CIStatusIcon(status: ci) }
             }
             .padding(.leading, theme.s2 + indent)
             .padding(.trailing, theme.s2)

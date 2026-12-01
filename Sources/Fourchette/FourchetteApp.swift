@@ -36,6 +36,10 @@ struct FourchetteApp: App {
       }
     }
 
+    Settings {
+      SettingsView().environment(model).environment(\.theme, Theme(compact: compact))
+    }
+
     WindowGroup("Commit", id: CommitWindow.id, for: CommitWindow.Ref.self) { $ref in
       if let ref {
         CommitWindow(ref: ref).environment(\.theme, Theme(compact: compact))
