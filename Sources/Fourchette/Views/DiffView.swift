@@ -31,8 +31,8 @@ struct DiffView: View {
           .lineLimit(1).truncationMode(.head).textSelection(.enabled)
         Spacer(minLength: 0)
         HStack(spacing: theme.s3) {
-          toggle("Unified", on: !split) { split = false }
-          toggle("Split", on: split) { split = true }
+          toggle("Unified", on: !split) { split = false }.help("Old and new lines in one column")
+          toggle("Split", on: split) { split = true }.help("Old version left, new version right")
         }
       }
       .font(theme.small)
@@ -75,6 +75,8 @@ struct DiffView: View {
             }
           }
           .padding(.vertical, theme.s1)
+          // Not while lines can be picked: selectable text swallows the click that picks a line.
+          .selectable(hunkAction == nil)
           // At least as wide as the viewport so line tints span the whole row.
           .frame(minWidth: viewport, alignment: .leading)
         }
@@ -110,6 +112,12 @@ struct DiffView: View {
     Text(s).font(theme.small).foregroundStyle(theme.textTertiary)
       .padding(theme.s3).frame(maxWidth: .infinity, alignment: .leading)
       .background(theme.surface, in: RoundedRectangle(cornerRadius: theme.radius))
+  }
+}
+
+extension View {
+  @ViewBuilder fileprivate func selectable(_ on: Bool) -> some View {
+    if on { textSelection(.enabled) } else { self }
   }
 }
 

@@ -26,6 +26,7 @@ struct HistoryView: View {
                             Image(systemName: "xmark.circle.fill").font(.system(size: theme.iconSize)).foregroundStyle(theme.textTertiary)
                         }
                         .buttonStyle(.plain)
+                        .help("Clear filter")
                         .accessibilityLabel("Clear filter")
                     }
                 }
