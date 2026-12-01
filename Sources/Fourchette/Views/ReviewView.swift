@@ -264,10 +264,11 @@ private struct FileReview: View {
                     TextButton(title: "Apply All (\(applicable))") { review.applyAll(in: path) }
                 }
             }
-            ForEach(ReviewComment.outside(review.fileDiffs[path], comments)) { NitCard(comment: $0, review: review) }
-            if let diff = review.fileDiffs[path] {
+            let excerpt = review.fileDiffs[path]?.excerpt(around: comments)
+            ForEach(ReviewComment.outside(excerpt, comments)) { NitCard(comment: $0, review: review) }
+            if let excerpt, !excerpt.hunks.isEmpty {
                 // Never folded here: a folded diff would hide its comments behind "Show diff".
-                DiffView(file: diff, folds: false, accessory: { line in
+                DiffView(file: excerpt, folds: false, accessory: { line in
                     let here = comments.filter { !$0.isFileLevel && $0.endLine == line.newLine && line.kind != .removed }
                     return here.isEmpty ? nil : AnyView(VStack(spacing: theme.s2) {
                         ForEach(here) { NitCard(comment: $0, review: review) }
@@ -294,6 +295,10 @@ struct NitCard: View {
                 Spacer(minLength: theme.s2)
                 Text(comment.isFileLevel ? "whole file" : comment.startLine == comment.endLine ? "line \(comment.startLine)" : "lines \(comment.startLine)–\(comment.endLine)")
                     .font(theme.small).foregroundStyle(theme.textTertiary)
+                CardAction(symbol: "doc.on.doc", label: "Copy as a Prompt", color: theme.textSecondary) {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(comment.prompt, forType: .string)
+                }
                 CardAction(symbol: "xmark", label: "Dismiss", color: theme.diffRemovedText) { review.dismiss(comment) }
                 if comment.canApply {
                     CardAction(symbol: "checkmark", label: "Apply Suggestion", color: theme.diffAddedText) { review.apply(comment) }

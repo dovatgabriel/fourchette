@@ -45,6 +45,14 @@ public struct ReviewComment: Identifiable, Hashable, Sendable {
 extension ReviewComment {
   static let maxCommitSubject = 72
 
+  /// The comment as a request to paste into a coding agent that already has the repository open.
+  public var prompt: String {
+    let place = isFileLevel ? filePath : startLine == endLine ? "\(filePath):\(startLine)" : "\(filePath):\(startLine)-\(endLine)"
+    var text = "Review comment on \(place) (\(severity.rawValue.lowercased())): \(title.isEmpty ? category : title)\n\n\(message)"
+    if let suggestion { text += "\n\nSuggested change:\n```\n\(suggestion)\n```" }
+    return text + "\n\nCheck it against the code and fix it if it holds."
+  }
+
   /// "fix: a, b and c" ("refactor:" when no bug was fixed), cut to fit a commit subject line.
   public static func commitSubject(fixes titles: [String], fixesBug: Bool) -> String {
     let prefix = fixesBug ? "fix: " : "refactor: "
@@ -63,6 +71,44 @@ extension ReviewComment {
     guard let diff else { return comments }
     let shown = Set(diff.hunks.flatMap { $0.lines.compactMap(\.newLine) })
     return comments.filter { $0.isFileLevel || !shown.contains($0.endLine) }
+  }
+}
+
+extension FileDiff {
+  /// Only the diff lines within `context` lines of a comment, regrouped into hunks: a new or rewritten file would
+  /// otherwise show whole. A removed line counts as sitting where the next line of the new version is.
+  public func excerpt(around comments: [ReviewComment], context: Int = 3) -> FileDiff {
+    let ranges = comments.filter { !$0.isFileLevel }.map { ($0.startLine - context)...($0.endLine + context) }
+    let hunks = hunks.flatMap { hunk -> [DiffHunk] in
+      var anchors = [Int](repeating: 0, count: hunk.lines.count)
+      var next = hunk.newStart + hunk.newCount
+      for (i, line) in hunk.lines.enumerated().reversed() {
+        if let n = line.newLine { next = n }
+        anchors[i] = next
+      }
+      var kept: [[DiffLine]] = []
+      var previousKept = false
+      for (i, line) in hunk.lines.enumerated() {
+        let keep = line.kind == .noNewline ? previousKept : ranges.contains { $0.contains(anchors[i]) }
+        if keep { previousKept ? kept[kept.count - 1].append(line) : kept.append([line]) }
+        previousKept = keep
+      }
+      return kept.map(DiffHunk.init(lines:))
+    }
+    return FileDiff(change: change, isBinary: isBinary, hunks: hunks)
+  }
+}
+
+extension DiffHunk {
+  /// A hunk made of a run of another hunk's lines, with its header recomputed.
+  init(lines: [DiffLine]) {
+    let old = lines.compactMap(\.oldLine)
+    let new = lines.compactMap(\.newLine)
+    let oldStart = old.first ?? max((lines.first?.newLine ?? 1) - 1, 0)
+    let newStart = new.first ?? max((lines.first?.oldLine ?? 1) - 1, 0)
+    self.init(
+      header: "@@ -\(oldStart),\(old.count) +\(newStart),\(new.count) @@", oldStart: oldStart, oldCount: old.count,
+      newStart: newStart, newCount: new.count, lines: lines)
   }
 }
 

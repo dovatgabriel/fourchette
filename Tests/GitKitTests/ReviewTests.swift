@@ -91,6 +91,46 @@ import Testing
   }
 }
 
+@Suite struct ReviewExcerptTests {
+  private func comment(_ start: Int, _ end: Int) -> ReviewComment {
+    ReviewComment(
+      filePath: "f", startLine: start, endLine: end, severity: .bug, category: "logic", title: "", message: "m",
+      originalSnippet: "", suggestion: nil)
+  }
+
+  private let newFile = GitParse.diff(
+    "diff --git a/f b/f\nnew file mode 100644\n--- /dev/null\n+++ b/f\n@@ -0,0 +1,20 @@\n"
+      + (1...20).map { "+line \($0)\n" }.joined())[0]
+
+  @Test func keepsOnlyTheLinesAroundEachComment() {
+    let excerpt = newFile.excerpt(around: [comment(5, 5), comment(17, 18)], context: 1)
+    #expect(excerpt.hunks.map { $0.lines.compactMap(\.newLine) } == [[4, 5, 6], [16, 17, 18, 19]])
+    #expect(excerpt.hunks[1].header == "@@ -15,0 +16,4 @@")
+  }
+
+  @Test func mergesOverlappingRangesAndIgnoresFileLevelComments() {
+    let excerpt = newFile.excerpt(around: [comment(0, 0), comment(3, 3), comment(5, 5)], context: 1)
+    #expect(excerpt.hunks.map { $0.lines.compactMap(\.newLine) } == [[2, 3, 4, 5, 6]])
+  }
+
+  @Test func keepsARemovedLineNextToTheCommentedReplacement() {
+    let diff = GitParse.diff(
+      """
+      diff --git a/f b/f
+      --- a/f
+      +++ b/f
+      @@ -4,3 +4,3 @@
+       four
+      -five
+      +FIVE
+       six
+
+      """)[0]
+    #expect(diff.excerpt(around: [comment(5, 5)], context: 0).hunks.map { $0.lines.map(\.text) } == [["five", "FIVE"]])
+    #expect(diff.excerpt(around: [comment(40, 40)]).hunks.isEmpty)
+  }
+}
+
 @Suite struct ReviewCommitSubjectTests {
   @Test func listsTheFixes() {
     #expect(ReviewComment.commitSubject(fixes: ["unlock on miss"], fixesBug: true) == "fix: unlock on miss")
