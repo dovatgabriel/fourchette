@@ -85,6 +85,7 @@ private func assertContinuous(_ rows: [GraphRow], sourceLocation: SourceLocation
     let elapsed = clock.measure { rows = g.append(commits) }
     #expect(rows.count == commits.count)
     #expect(rows.map(\.width).max() == 2)
-    #expect(elapsed < .seconds(2))
+    // Loose bound: a debug build on a CI runner, next to the other tests, takes ~4 s; a quadratic layout takes minutes.
+    #expect(elapsed < .seconds(10))
   }
 }
