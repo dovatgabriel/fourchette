@@ -8,7 +8,7 @@ enum Entry {
     let args = CommandLine.arguments
     let invokedAs = URL(fileURLWithPath: args.first ?? "").lastPathComponent
     if invokedAs == "fourchette" || args.contains("--tui") {
-      MainActor.assumeIsolated { TUIApp.launch(arguments: args.dropFirst().filter { $0 != "--tui" }) }
+      MainActor.assumeIsolated { TUIHost.launch(arguments: args.dropFirst().filter { $0 != "--tui" }) }
     } else {
       MainActor.assumeIsolated { FourchetteApp.main() }
     }

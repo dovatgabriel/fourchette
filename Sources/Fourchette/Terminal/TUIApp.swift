@@ -41,80 +41,30 @@ final class TUIApp {
   }
 
   let repo: Repository
-  let term = Terminal()
+  unowned let host: TUIHost
+  var term: Terminal { host.term }
   private(set) var section = Section.history
   var focus = Focus.list
   private var overlay: Overlay?
   private var sidebar = ListState()
   private var flash: (text: String, until: Date)?
-  private var timer: DispatchSourceTimer?
   private var panes: [Section: Pane] = [:]
   private var canvasSize = (width: 80, height: 24)
 
-  /// Keeps the app alive: every callback holds it weakly.
-  private static var running: TUIApp?
-
-  static func launch(arguments: [String]) {
-    if arguments.contains("-h") || arguments.contains("--help") {
-      print(
-        """
-        fourchette [path]   Fourchette in the terminal, for the repository at path (default: the current directory).
-        Keys: ? in the app. The Mac app shares its settings and accounts.
-        """)
-      exit(0)
-    }
-    guard Terminal.isInteractive else {
-      FileHandle.standardError.write(Data("fourchette: needs an interactive terminal\n".utf8))
-      exit(1)
-    }
-    let url = URL(fileURLWithPath: arguments.first ?? FileManager.default.currentDirectoryPath)
-    Task { @MainActor in
-      do {
-        let app = TUIApp(repo: try await Repository.open(url))
-        running = app
-        app.start()
-      } catch {
-        FileHandle.standardError.write(Data("fourchette: \(error.localizedDescription)\n".utf8))
-        exit(1)
-      }
-    }
-    // Not dispatchMain(): it drains the main queue from a worker thread, which the main actor refuses. A run loop
-    // with nothing attached returns at once without draining the main queue, hence the idle timer.
-    RunLoop.main.add(Timer(timeInterval: 3600, repeats: true) { _ in }, forMode: .common)
-    while true { RunLoop.main.run() }
-  }
-
-  init(repo: Repository) {
+  init(repo: Repository, host: TUIHost) {
     self.repo = repo
+    self.host = host
     panes = [
       .history: HistoryPane(ui: self), .changes: ChangesPane(ui: self), .pulls: ForgePane(ui: self, kind: .pullRequest),
       .issues: ForgePane(ui: self, kind: .issue), .pipelines: PipelinesPane(ui: self), .review: ReviewPane(ui: self),
       .accounts: AccountsPane(ui: self),
     ]
-  }
-
-  private func start() {
-    ReviewSettings.commandRunner = { [weak self] command in self?.runInteractive(command) }
-    term.onKeys = { [weak self] keys in
-      guard let self else { return }
-      for key in keys { self.handle(key) }
-      self.redraw()
-    }
-    term.onResize = { [weak self] in self?.redraw() }
-    term.start()
     if UserDefaults.standard.bool(forKey: "ciEnabled") { Task { await repo.setCIEnabled(true) } }
     open(.history)
-    let timer = DispatchSource.makeTimerSource(queue: .main)
-    timer.schedule(deadline: .now(), repeating: .milliseconds(100))
-    timer.setEventHandler { [weak self] in MainActor.assumeIsolated { self?.redraw() } }
-    timer.resume()
-    self.timer = timer
   }
 
-  private func quit() -> Never {
-    term.stop()
-    exit(0)
-  }
+  /// Whether a key would be taken by an open prompt, menu or question instead of the tabs.
+  var isAsking: Bool { overlay != nil || repo.prompt != nil || repo.confirmation != nil }
 
   // MARK: services for panes
 
@@ -221,7 +171,7 @@ final class TUIApp {
 
   // MARK: keys
 
-  private func handle(_ key: Key) {
+  func handle(_ key: Key) {
     if overlay != nil {
       handleOverlay(key)
       return
@@ -238,7 +188,7 @@ final class TUIApp {
       handleOverlay(key)
       return
     }
-    if key == .ctrl("c") { quit() }
+    if key == .ctrl("c") { host.quit() }
     let page = max(1, canvasSize.height - 6)
     switch focus {
     case .sidebar: if handleSidebar(key, page: page) { return }
@@ -246,7 +196,7 @@ final class TUIApp {
     case .detail: if pane.keyDetail(key, page: page) { return }
     }
     switch key {
-    case .char("q"): quit()
+    case .char("q"): host.quit()
     case .char("?"): pager("Keys", helpLines())
     case .escape:
       if repo.error != nil {
@@ -436,15 +386,15 @@ final class TUIApp {
   /// Below this width the list and the detail share the screen in turn instead of side by side.
   static let splitWidth = 110
 
-  private func redraw() {
+  /// Draws this repository in `area`; prompts, menus and questions over the whole screen.
+  func draw(_ c: inout Canvas, area: Rect) {
     if let f = flash, f.until < Date() { flash = nil }
-    let (w, h) = term.size
-    canvasSize = (w, h)
-    var c = Canvas(width: w, height: h)
-    let body = Rect(x: 0, y: 1, width: w, height: h - 2)
-    drawTopBar(&c, width: w)
+    let w = area.width
+    canvasSize = (w, area.height)
+    let body = Rect(x: area.x, y: area.y + 1, width: w, height: area.height - 2)
+    drawTopBar(&c, width: w, row: area.y)
     let showsSidebar = w >= 80 || focus == .sidebar
-    let (side, main) = showsSidebar ? body.splitLeft(w >= 80 ? Self.sidebarWidth : w) : (Rect(x: 0, y: 1, width: 0, height: 0), body)
+    let (side, main) = showsSidebar ? body.splitLeft(w >= 80 ? Self.sidebarWidth : w) : (Rect(x: 0, y: body.y, width: 0, height: 0), body)
     if showsSidebar { drawSidebar(&c, side) }
     if main.width > 0 {
       if showsSidebar { c.vline(main.x, from: main.y, to: main.maxY, style: Palette.tertiary) }
@@ -460,12 +410,11 @@ final class TUIApp {
         pane.drawList(&c, content, focused: focus == .list)
       }
     }
-    drawStatusBar(&c, width: w, row: h - 1)
-    drawOverlay(&c, width: w, height: h)
-    term.draw(c)
+    drawStatusBar(&c, width: w, row: area.maxY - 1)
+    drawOverlay(&c, width: c.width, height: c.height)
   }
 
-  private func drawTopBar(_ c: inout Canvas, width: Int) {
+  private func drawTopBar(_ c: inout Canvas, width: Int, row: Int) {
     let s = repo.status
     var line: Line = [Span(" ⑂ fourchette ", Palette.accent.with(bold: true)), Span(repo.name + "  ", Palette.text.with(bold: true))]
     line.append(Span("⎇ " + (s.branch ?? s.headSHA.map { String($0.prefix(7)) } ?? "no commits"), Palette.accent))
@@ -473,8 +422,9 @@ final class TUIApp {
     if s.behind > 0 { line.append(Span(" ↓\(s.behind)", Palette.secondary)) }
     if let syncing = repo.syncing { line.append(Span("  \(syncing)…", Palette.yellow)) }
     if let op = repo.operation { line.append(Span("  \(op.title) in progress", Palette.red.with(bold: true))) }
-    c.draw(line, in: Rect(x: 0, y: 0, width: width, height: 1), row: 0, bg: Palette.panel)
-    c.line("? keys  q quit ", in: Rect(x: 0, y: 0, width: width, height: 1), row: 0, style: Palette.tertiary.with(bg: Palette.panel), align: true)
+    let bar = Rect(x: 0, y: row, width: width, height: 1)
+    c.draw(line, in: bar, row: 0, bg: Palette.panel)
+    c.line("? keys  q quit ", in: bar, row: 0, style: Palette.tertiary.with(bg: Palette.panel), align: true)
   }
 
   private func drawSidebar(_ c: inout Canvas, _ rect: Rect) {
