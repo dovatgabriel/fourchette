@@ -22,6 +22,8 @@ jobs:
   release:
     runs-on: macos-15
     timeout-minutes: 60
+    # The signing secrets live in this environment: each run waits for the owner's approval, from main or a v* tag only.
+    environment: release
     env:
       TEAM_ID: 3QRRJY4K9G
     steps:
@@ -50,11 +52,12 @@ jobs:
         env:
           P12_BASE64: ${{ secrets.DEVELOPER_ID_P12_BASE64 }}
           P12_PASSWORD: ${{ secrets.DEVELOPER_ID_P12_PASSWORD }}
-          APPLE_ID: ${{ secrets.NOTARY_APPLE_ID }}
-          APP_PASSWORD: ${{ secrets.NOTARY_APP_PASSWORD }}
+          API_KEY_BASE64: ${{ secrets.NOTARY_API_KEY_BASE64 }}
+          API_KEY_ID: ${{ secrets.NOTARY_API_KEY_ID }}
+          API_ISSUER_ID: ${{ secrets.NOTARY_API_ISSUER_ID }}
         run: |
           # An unsigned DMG is rejected by Gatekeeper on every other Mac: refuse to publish one.
-          for name in P12_BASE64 P12_PASSWORD APPLE_ID APP_PASSWORD; do
+          for name in P12_BASE64 P12_PASSWORD API_KEY_BASE64 API_KEY_ID API_ISSUER_ID; do
             eval "[ -n \"\${$name}\" ]" || { echo "::error::secret for $name is missing, see RELEASING.md"; exit 1; }
           done
           keychain="$RUNNER_TEMP/release.keychain-db"
@@ -67,8 +70,10 @@ jobs:
           rm "$RUNNER_TEMP/id.p12"
           security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$keychain_password" "$keychain" >/dev/null
           security list-keychains -d user -s "$keychain" "$HOME/Library/Keychains/login.keychain-db"
-          xcrun notarytool store-credentials fourchette --apple-id "$APPLE_ID" --team-id "$TEAM_ID" \
-            --password "$APP_PASSWORD" --keychain "$keychain"
+          echo "$API_KEY_BASE64" | base64 --decode > "$RUNNER_TEMP/notary.p8"
+          xcrun notarytool store-credentials fourchette --key "$RUNNER_TEMP/notary.p8" --key-id "$API_KEY_ID" \
+            --issuer "$API_ISSUER_ID" --keychain "$keychain"
+          rm "$RUNNER_TEMP/notary.p8"
           echo "NOTARY_KEYCHAIN=$keychain" >> "$GITHUB_ENV"
 
       - name: Build, sign and notarize the DMG

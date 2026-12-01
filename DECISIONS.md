@@ -92,7 +92,7 @@ Short log of choices that are not obvious from the code.
 
 ## Updates
 - At launch the app asks GitHub's public API for the latest release and shows **Update x.y.z** in the top bar when it's newer; a click opens the DMG in the browser. Nothing installs itself: no updater framework, no background download. Development builds (no version in Info.plist) skip the check.
-- Releases are built by the Release workflow on a `v*` tag or a manual run: tests, universal build, Developer ID signature from repository secrets in a throwaway keychain, notarization, staple, GitHub release. It refuses to publish without the signing secrets, since an unsigned DMG is blocked by Gatekeeper.
+- Releases are built by the Release workflow on a `v*` tag or a manual run: tests, universal build, Developer ID signature from the `release` environment's secrets (owner approval per run) in a throwaway keychain, notarization with an App Store Connect API key, staple, GitHub release. It refuses to publish without the signing secrets, since an unsigned DMG is blocked by Gatekeeper.
 
 ## Graph
 - Lanes never move sideways. A freed lane leaves a hole that the next branch reuses. Only edges touching a node are diagonal, so there are no confusing crossings.

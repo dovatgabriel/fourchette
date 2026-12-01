@@ -19,20 +19,28 @@ Or from GitHub: **Actions → Release → Run workflow**, pick `main`, type `0.2
 
 Then download the DMG from the README link and open it once to check.
 
-## One-time setup: repository secrets
+## One-time setup: the `release` environment
 
-The workflow refuses to publish an unsigned DMG, so these four secrets must exist
-(**Settings → Secrets and variables → Actions**, or `gh secret set NAME`):
+The secrets live in the `release` environment (**Settings → Environments → release**), not at the repository
+level: a workflow only gets them from `main` or a `v*` tag, after Gabriel approves the run. `main` needs a reviewed
+pull request and `.github/` is owned by Gabriel (CODEOWNERS). Anyone with write access can still push a `v*` tag on
+any commit (a tag ruleset would also block the workflow's own tag on manual runs), so approve only runs you started,
+on `main` or a tag you made.
+
+The workflow refuses to publish an unsigned DMG, so these secrets must exist
+(`gh secret set NAME --env release`):
 
 | Secret | What |
 | --- | --- |
 | `DEVELOPER_ID_P12_BASE64` | The Developer ID Application certificate with its private key, exported as .p12, then `base64 -i id.p12 \| pbcopy` |
 | `DEVELOPER_ID_P12_PASSWORD` | The password chosen when exporting the .p12 |
-| `NOTARY_APPLE_ID` | The Apple ID email of the developer account |
-| `NOTARY_APP_PASSWORD` | An app-specific password from account.apple.com → Sign-In and Security |
+| `NOTARY_API_KEY_BASE64` | An App Store Connect API key (appstoreconnect.apple.com → Users and Access → Integrations → Team Keys, role Developer), `base64 -i AuthKey_XXXX.p8 \| pbcopy` |
+| `NOTARY_API_KEY_ID` | That key's ID |
+| `NOTARY_API_ISSUER_ID` | The Issuer ID shown above the key list |
 
 Export the .p12 from Keychain Access (My Certificates → the Developer ID identity → Export), or with
-`security export -k login.keychain-db -t identities -f pkcs12 -o id.p12`. Delete the file once the secret is set.
+`security export -k login.keychain-db -t identities -f pkcs12 -o id.p12`. Delete the .p12 and .p8 once the secrets
+are set. A leaked API key is revoked from the same page, without touching the Apple ID.
 
 ## One-time setup for local builds (already done on Gabriel's Mac)
 
