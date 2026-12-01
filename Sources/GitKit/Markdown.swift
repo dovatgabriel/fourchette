@@ -3,7 +3,7 @@ import Foundation
 /// Markdown split into the blocks a comment shows: headings, list items, quotes, fenced code, paragraphs.
 /// shortcut: no tables, images or nested lists; they stay paragraphs. A full parser would need a dependency.
 public enum MarkdownBlock: Hashable, Sendable {
-  case heading(Int, String), item(String), quote(String), code(String), paragraph(String)
+  case heading(Int, String), item(String), task(done: Bool, String), quote(String), code(String), paragraph(String)
 
   public static func parse(_ text: String) -> [MarkdownBlock] {
     var blocks: [MarkdownBlock] = []
@@ -34,7 +34,12 @@ public enum MarkdownBlock: Hashable, Sendable {
         blocks.append(.heading(trimmed.distance(from: trimmed.startIndex, to: hashes), String(trimmed[hashes...].dropFirst())))
       } else if let marker = ["- ", "* ", "+ "].first(where: trimmed.hasPrefix) {
         flush()
-        blocks.append(.item(String(trimmed.dropFirst(marker.count))))
+        let text = String(trimmed.dropFirst(marker.count))
+        if let box = ["[ ] ", "[x] ", "[X] "].first(where: text.hasPrefix) {
+          blocks.append(.task(done: box != "[ ] ", String(text.dropFirst(box.count))))
+        } else {
+          blocks.append(.item(text))
+        }
       } else if trimmed.hasPrefix(">") {
         flush()
         blocks.append(.quote(String(trimmed.dropFirst()).trimmingCharacters(in: .whitespaces)))
