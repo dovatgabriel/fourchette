@@ -11,7 +11,7 @@ public final class Terminal {
   public var onResize: (() -> Void)?
 
   private var decoder = KeyDecoder()
-  private var input: DispatchSourceRead?
+  private let reader = InputReader()
   private var signals: [DispatchSourceSignal] = []
   private var last: Canvas?
 
@@ -54,15 +54,13 @@ public final class Terminal {
   }
 
   public func stop() {
-    input?.cancel()
-    input = nil
+    reader.paused = true
     TerminalState.restore()
   }
 
   /// Hands the terminal to another program (an editor, a login prompt), then takes it back and redraws everything.
   public func suspend(_ body: () throws -> Void) rethrows {
-    input?.cancel()
-    input = nil
+    reader.paused = true
     TerminalState.restore()
     defer {
       enter()
@@ -85,19 +83,12 @@ public final class Terminal {
   }
 
   private func listen() {
-    let source = DispatchSource.makeReadSource(fileDescriptor: STDIN_FILENO, queue: .main)
-    source.setEventHandler { [weak self] in
-      var buffer = [UInt8](repeating: 0, count: 4096)
-      let n = read(STDIN_FILENO, &buffer, buffer.count)
-      guard n > 0 else { return }
-      MainActor.assumeIsolated {
-        guard let self else { return }
-        let keys = self.decoder.feed(Array(buffer[0..<n]))
-        if !keys.isEmpty { self.onKeys?(keys) }
-      }
+    reader.paused = false
+    reader.start { [weak self] bytes in
+      guard let self else { return }
+      let keys = self.decoder.feed(bytes)
+      if !keys.isEmpty { self.onKeys?(keys) }
     }
-    source.resume()
-    input = source
   }
 
   private func readSize() {
@@ -115,6 +106,43 @@ public final class Terminal {
         offset += n
       }
     }
+  }
+}
+
+/// Reads the terminal on its own thread and hands bytes to the main actor. Polls so that, while paused (another
+/// program owns the terminal), it stops reading instead of stealing that program's input.
+final class InputReader: @unchecked Sendable {
+  private let lock = NSLock()
+  private var _paused = true
+  private var started = false
+
+  var paused: Bool {
+    get { lock.withLock { _paused } }
+    set { lock.withLock { _paused = newValue } }
+  }
+
+  func start(_ deliver: @escaping @MainActor ([UInt8]) -> Void) {
+    guard lock.withLock({ () -> Bool in
+      defer { started = true }
+      return !started
+    }) else { return }
+    let thread = Thread { [self] in
+      var buffer = [UInt8](repeating: 0, count: 4096)
+      var fds = pollfd(fd: STDIN_FILENO, events: Int16(POLLIN), revents: 0)
+      while true {
+        if paused {
+          usleep(20_000)
+          continue
+        }
+        guard poll(&fds, 1, 50) > 0, !paused else { continue }
+        let n = read(STDIN_FILENO, &buffer, buffer.count)
+        guard n > 0 else { continue }
+        let bytes = Array(buffer[0..<n])
+        DispatchQueue.main.async { MainActor.assumeIsolated { deliver(bytes) } }
+      }
+    }
+    thread.name = "fourchette.input"
+    thread.start()
   }
 }
 
