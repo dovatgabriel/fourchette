@@ -13,10 +13,7 @@ public enum MarkdownBlock: Hashable, Sendable {
       if !paragraph.isEmpty { blocks.append(.paragraph(paragraph.joined(separator: "\n"))) }
       paragraph = []
     }
-    // Forges hide HTML comments; bots leave them in descriptions.
-    let visible = text.replacingOccurrences(of: "\r\n", with: "\n")
-      .replacingOccurrences(of: "<!--[\\s\\S]*?-->", with: "", options: .regularExpression)
-    for raw in visible.split(separator: "\n", omittingEmptySubsequences: false) {
+    for raw in withoutHTMLComments(text.replacingOccurrences(of: "\r\n", with: "\n")).split(separator: "\n", omittingEmptySubsequences: false) {
       let line = String(raw)
       let trimmed = line.trimmingCharacters(in: .whitespaces)
       if trimmed.hasPrefix("```") {
@@ -48,5 +45,30 @@ public enum MarkdownBlock: Hashable, Sendable {
     flush()
     if let code { blocks.append(.code(code.joined(separator: "\n"))) }
     return blocks
+  }
+
+  /// Forges hide HTML comments (bots leave them in descriptions), except inside fenced code.
+  static func withoutHTMLComments(_ text: String) -> String {
+    var out: [String] = []
+    var prose: [String] = []
+    var inFence = false
+    func flushProse() {
+      guard !prose.isEmpty else { return }
+      out.append(prose.joined(separator: "\n").replacingOccurrences(of: "<!--[\\s\\S]*?-->", with: "", options: .regularExpression))
+      prose = []
+    }
+    for line in text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init) {
+      if line.trimmingCharacters(in: .whitespaces).hasPrefix("```") {
+        flushProse()
+        inFence.toggle()
+        out.append(line)
+      } else if inFence {
+        out.append(line)
+      } else {
+        prose.append(line)
+      }
+    }
+    flushProse()
+    return out.joined(separator: "\n")
   }
 }

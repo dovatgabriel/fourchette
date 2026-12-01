@@ -131,9 +131,9 @@ final class ForgeModel {
     if await perform(verdict == .approve ? "approve" : "requestChanges", { try await $0.review(number, verdict: verdict, body: body) }) { draft = "" }
   }
 
-  /// Closes or reopens, with the draft posted first as a comment when there is one.
-  func setOpen(_ open: Bool, number: Int) async {
-    let body = number == selected ? draft.trimmingCharacters(in: .whitespacesAndNewlines) : ""
+  /// Closes or reopens. From the composer (`withComment`), the draft is posted first when there is one.
+  func setOpen(_ open: Bool, number: Int, withComment: Bool = false) async {
+    let body = withComment && number == selected ? draft.trimmingCharacters(in: .whitespacesAndNewlines) : ""
     let key = "\(open ? "reopen" : "close"):\(number)"
     if !body.isEmpty {
       guard await perform(key, { try await $0.comment(self.kind, number: number, body: body) }) else { return }

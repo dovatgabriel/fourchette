@@ -13,6 +13,7 @@ import Testing
 
   @Test func hidesHTMLComments() {
     #expect(MarkdownBlock.parse("a <!-- bot -->b\n<!-- one\ntwo -->\nc") == [.paragraph("a b"), .paragraph("c")])
+    #expect(MarkdownBlock.parse("```html\n<!-- kept -->\n```") == [.code("<!-- kept -->")])
   }
 
   @Test func keepsAnUnclosedFenceAsCode() {

@@ -159,3 +159,56 @@ struct LoadingButton: View {
         .accessibilityValue(loading ? "In progress" : "")
     }
 }
+
+/// Tab title with an icon and an optional count, underlined in the accent color when selected.
+struct UnderlineTab: View {
+    @Environment(\.theme) private var theme
+    let title: String
+    let count: Int?
+    let symbol: String
+    let on: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: theme.s1) {
+                Image(systemName: symbol).font(.system(size: theme.iconSize))
+                Text(title)
+                if let count {
+                    Text("\(count)").font(theme.small).padding(.horizontal, 6).frame(height: theme.badgeHeight)
+                        .background(theme.fill, in: Capsule())
+                }
+            }
+            .foregroundStyle(on ? theme.textPrimary : theme.textTertiary)
+            .padding(.bottom, theme.s2)
+            .overlay(alignment: .bottom) { Rectangle().fill(on ? theme.accent : .clear).frame(height: 2) }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(on ? .isSelected : [])
+    }
+}
+
+/// A list filter: icon and title on a soft lift when on.
+struct FilterPill: View {
+    @Environment(\.theme) private var theme
+    let title: String
+    let symbol: String
+    let on: Bool
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            Label(title, systemImage: symbol)
+                .font(theme.small)
+                .foregroundStyle(on ? theme.textPrimary : theme.textTertiary)
+                .padding(.horizontal, theme.s2).frame(height: 24)
+                .background(on ? theme.selection : hovering ? theme.hover : .clear, in: RoundedRectangle(cornerRadius: theme.radius))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .accessibilityAddTraits(on ? .isSelected : [])
+    }
+}

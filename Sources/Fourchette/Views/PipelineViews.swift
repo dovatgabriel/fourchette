@@ -20,9 +20,9 @@ struct PipelineListView: View {
         let showsActor = width >= Self.actorMinWidth
         VStack(spacing: 0) {
             HStack(spacing: theme.s1) {
-                pill("All", symbol: "tray.full", on: !model.failedOnly) { model.failedOnly = false }
+                FilterPill(title: "All", symbol: "tray.full", on: !model.failedOnly) { model.failedOnly = false }
                     .help("Every recent pipeline")
-                pill("Failed", symbol: "xmark.circle", on: model.failedOnly) { model.failedOnly = true }
+                FilterPill(title: "Failed", symbol: "xmark.circle", on: model.failedOnly) { model.failedOnly = true }
                     .help("Only the failed ones")
                 Spacer(minLength: 0)
                 if model.isLoading { ProgressView().controlSize(.small) }
@@ -58,19 +58,6 @@ struct PipelineListView: View {
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .task(id: ObjectIdentifier(model)) { await model.stayLive() }
-    }
-
-    private func pill(_ title: String, symbol: String, on: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Label(title, systemImage: symbol)
-                .font(theme.small)
-                .foregroundStyle(on ? theme.textPrimary : theme.textTertiary)
-                .padding(.horizontal, theme.s2).frame(height: 24)
-                .background(on ? theme.selection : .clear, in: RoundedRectangle(cornerRadius: theme.radius))
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(on ? .isSelected : [])
     }
 }
 
@@ -224,10 +211,13 @@ struct PipelineDetailView: View {
                     PipelineHeader(model: model, run: run)
                     let jobs = model.jobs ?? []
                     let failed = jobs.filter { $0.status == .failed }
+                    // Without stages (GitHub) a graph is one lonely column: the jobs table says more.
+                    let staged = JobsView.stages(jobs).count > 1
+                    let shown = !staged && tab == .graph ? .jobs : tab
                     HStack(spacing: theme.s4) {
-                        tabButton("Pipeline", count: nil, symbol: "point.3.connected.trianglepath.dotted", .graph)
-                        tabButton("Jobs", count: model.jobs?.count, symbol: "list.bullet", .jobs)
-                        if !failed.isEmpty { tabButton("Failed Jobs", count: failed.count, symbol: "xmark.circle", .failed) }
+                        if staged { UnderlineTab(title: "Pipeline", count: nil, symbol: "point.3.connected.trianglepath.dotted", on: shown == .graph) { tab = .graph } }
+                        UnderlineTab(title: "Jobs", count: model.jobs?.count, symbol: "list.bullet", on: shown == .jobs) { tab = .jobs }
+                        if !failed.isEmpty { UnderlineTab(title: "Failed Jobs", count: failed.count, symbol: "xmark.circle", on: shown == .failed) { tab = .failed } }
                         Spacer(minLength: 0)
                     }
                     .overlay(alignment: .bottom) { Divider() }
@@ -235,10 +225,9 @@ struct PipelineDetailView: View {
                         if loaded.isEmpty {
                             Text("No jobs").foregroundStyle(theme.textTertiary)
                         } else {
-                            switch tab {
-                            case .graph:
-                                CIProgress(jobs: loaded)
-                                PipelineGraph(model: model, jobs: loaded)
+                            CIProgress(jobs: loaded)
+                            switch shown {
+                            case .graph: PipelineGraph(model: model, jobs: loaded)
                             case .jobs: JobsTable(model: model, jobs: loaded)
                             case .failed: JobsTable(model: model, jobs: failed)
                             }
@@ -257,25 +246,6 @@ struct PipelineDetailView: View {
             Text(model.failure ?? "No pipeline selected").font(theme.small).foregroundStyle(theme.textTertiary)
                 .textSelection(.enabled).padding(theme.s6).frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-    }
-
-    private func tabButton(_ title: String, count: Int?, symbol: String, _ value: Tab) -> some View {
-        Button { tab = value } label: {
-            HStack(spacing: theme.s1) {
-                Image(systemName: symbol).font(.system(size: theme.iconSize))
-                Text(title)
-                if let count {
-                    Text("\(count)").font(theme.small).padding(.horizontal, 6).frame(height: theme.badgeHeight)
-                        .background(theme.fill, in: Capsule())
-                }
-            }
-            .foregroundStyle(tab == value ? theme.textPrimary : theme.textTertiary)
-            .padding(.bottom, theme.s2)
-            .overlay(alignment: .bottom) { Rectangle().fill(tab == value ? theme.accent : .clear).frame(height: 2) }
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(tab == value ? .isSelected : [])
     }
 }
 
@@ -370,11 +340,12 @@ private struct JobsTable: View {
     @State private var hovered: String?
 
     var body: some View {
+        let hasStages = jobs.contains { $0.stage != nil }
         VStack(spacing: 0) {
             HStack(spacing: theme.s3) {
                 Text("Status").frame(width: 100, alignment: .leading)
                 Text("Job").frame(maxWidth: .infinity, alignment: .leading)
-                Text("Stage").frame(width: 90, alignment: .leading)
+                if hasStages { Text("Stage").frame(width: 90, alignment: .leading) }
                 Text("Duration").frame(width: 70, alignment: .trailing)
                 Color.clear.frame(width: 44)
             }
@@ -385,7 +356,7 @@ private struct JobsTable: View {
                 HStack(spacing: theme.s3) {
                     CIStatusPill(status: job.status).frame(width: 100, alignment: .leading)
                     Text(job.name).foregroundStyle(theme.textPrimary).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
-                    Text(job.stage ?? "–").foregroundStyle(theme.textTertiary).lineLimit(1).frame(width: 90, alignment: .leading)
+                    if hasStages { Text(job.stage ?? "–").foregroundStyle(theme.textTertiary).lineLimit(1).frame(width: 90, alignment: .leading) }
                     Text(job.duration.map(formatDuration) ?? "–").font(theme.codeSmall).foregroundStyle(theme.textTertiary)
                         .frame(width: 70, alignment: .trailing)
                     HStack(spacing: 0) {

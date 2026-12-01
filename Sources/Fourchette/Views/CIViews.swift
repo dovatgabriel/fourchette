@@ -162,7 +162,8 @@ struct CIProgress: View {
         switch overall {
         case .success: return "All checks have passed"
         case .failed: return failed > 0 ? "\(failed) of \(jobs.count) checks failed" : "Checks failed"
-        case .running, .pending: return "\(jobs.filter { !$0.status.isActive }.count) of \(jobs.count) checks done"
+        case .running, .pending:
+            return jobs.isEmpty ? "Checks are running" : "\(jobs.filter { !$0.status.isActive }.count) of \(jobs.count) checks done"
         case .canceled: return "Checks were canceled"
         case .skipped: return "Checks were skipped"
         case .manual: return "Waiting for a manual action"
@@ -264,20 +265,18 @@ private struct JobRow: View {
 
     @ViewBuilder private var duration: some View {
         if let seconds = job.duration {
-            Text(Self.format(seconds)).font(theme.codeSmall).foregroundStyle(theme.textTertiary)
+            Text(formatDuration(seconds)).font(theme.codeSmall).foregroundStyle(theme.textTertiary)
         }
-    }
-
-    /// "42s", "3m 05s", "1h 02m".
-    static func format(_ seconds: TimeInterval) -> String {
-        let s = Int(seconds.rounded())
-        if s < 60 { return "\(s)s" }
-        if s < 3600 { return String(format: "%dm %02ds", s / 60, s % 60) }
-        return String(format: "%dh %02dm", s / 3600, (s % 3600) / 60)
     }
 }
 
-func formatDuration(_ seconds: TimeInterval) -> String { JobRow.format(seconds) }
+/// "42s", "3m 05s", "1h 02m".
+func formatDuration(_ seconds: TimeInterval) -> String {
+    let s = Int(seconds.rounded())
+    if s < 60 { return "\(s)s" }
+    if s < 3600 { return String(format: "%dm %02ds", s / 60, s % 60) }
+    return String(format: "%dh %02dm", s / 3600, (s % 3600) / 60)
+}
 
 /// The end of a job's log, as plain monospaced text.
 struct JobLogSheet: View {

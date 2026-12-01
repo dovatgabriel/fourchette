@@ -85,10 +85,10 @@ private struct AccountMenu: View {
             let current = model.account
             Menu {
                 Toggle("\(model.client.provider == .github ? "gh" : "glab") login", isOn: Binding(
-                    get: { current == nil }, set: { _ in Task { await repo.useForgeAccount(nil) } }))
+                    get: { current == nil }, set: { _ in if current != nil { Task { await repo.useForgeAccount(nil) } } }))
                 ForEach(accounts) { account in
                     Toggle(account.user, isOn: Binding(
-                        get: { current == account }, set: { _ in Task { await repo.useForgeAccount(account) } }))
+                        get: { current == account }, set: { _ in if current != account { Task { await repo.useForgeAccount(account) } } }))
                 }
                 Divider()
                 SettingsLink { Text("Accounts…") }
@@ -200,7 +200,7 @@ private struct ForgeMenu: View {
                     Button(MergeBox.title(method)) { confirmMerge(repo: repo, model: model, item: item, method: method) }
                 }
             }
-            .disabled(item.isDraft || checks(of: item, repo: repo)?.isActive == true)
+            .disabled(item.isDraft)
             Button(item.isDraft ? "Ready for Review" : "Mark as Draft") { Task { await model.setDraft(!item.isDraft, number: item.number) } }
             Button("Check Out") { Task { await model.checkout(item.number) } }
             Divider()
@@ -227,8 +227,9 @@ private struct ForgeMenu: View {
 
 @MainActor private func confirmMerge(repo: Repository, model: ForgeModel, item: ForgeItem, method: MergeMethod) {
     let ref = "\(model.numberPrefix)\(item.number)"
+    let running = checks(of: item, repo: repo)?.isActive == true ? " Its checks haven't finished." : ""
     repo.confirmation = Confirmation(
-        title: "\(MergeBox.title(method)) \(ref)?", message: "\(item.branch ?? "") goes into \(item.baseBranch ?? "the base branch").",
+        title: "\(MergeBox.title(method)) \(ref)?", message: "\(item.branch ?? "") goes into \(item.baseBranch ?? "the base branch").\(running)",
         confirm: MergeBox.title(method)) { await model.merge(item.number, method: method) }
 }
 
@@ -246,9 +247,9 @@ struct ForgeDetailView: View {
                     Header(repo: repo, model: model, detail: d)
                     if model.kind == .pullRequest {
                         HStack(spacing: theme.s4) {
-                            Tab(title: "Conversation", count: d.comments.count, symbol: "bubble.left.and.bubble.right", on: !showsFiles) { showsFiles = false }
+                            UnderlineTab(title: "Conversation", count: d.comments.count, symbol: "bubble.left.and.bubble.right", on: !showsFiles) { showsFiles = false }
                                 .help("Description, comments, reviews and merge")
-                            Tab(title: "Files", count: model.files?.count, symbol: "doc.text", on: showsFiles) { showsFiles = true }
+                            UnderlineTab(title: "Files", count: model.files?.count, symbol: "doc.text", on: showsFiles) { showsFiles = true }
                                 .help("Changed files and their diff")
                             Spacer(minLength: 0)
                         }
@@ -309,9 +310,11 @@ private struct Header: View {
                 }
                 .controlSize(.small)
             }
-            if !item.labels.isEmpty || !detail.assignees.isEmpty {
+            // GitLab sends label colors only in lists, so the listed copy wins.
+            let labels = model.items.first { $0.number == item.number }?.labels ?? item.labels
+            if !labels.isEmpty || !detail.assignees.isEmpty {
                 HStack(spacing: theme.s2) {
-                    ForEach(item.labels, id: \.name) { LabelChip(label: $0) }
+                    ForEach(labels, id: \.name) { LabelChip(label: $0) }
                     if !detail.assignees.isEmpty {
                         Label(detail.assignees.joined(separator: ", "), systemImage: "person.2")
                             .font(theme.small).foregroundStyle(theme.textTertiary)
@@ -332,33 +335,6 @@ private struct Header: View {
     private func code(_ s: String) -> Text { Text(s).font(theme.codeSmall).foregroundStyle(theme.accent) }
 }
 
-private struct Tab: View {
-    @Environment(\.theme) private var theme
-    let title: String
-    let count: Int?
-    let symbol: String
-    let on: Bool
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: theme.s1) {
-                Image(systemName: symbol).font(.system(size: theme.iconSize))
-                Text(title)
-                if let count {
-                    Text("\(count)").font(theme.small).padding(.horizontal, 6).frame(height: theme.badgeHeight)
-                        .background(theme.fill, in: Capsule())
-                }
-            }
-            .foregroundStyle(on ? theme.textPrimary : theme.textTertiary)
-            .padding(.bottom, theme.s2)
-            .overlay(alignment: .bottom) { Rectangle().fill(on ? theme.accent : .clear).frame(height: 2) }
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(on ? .isSelected : [])
-    }
-}
 
 /// The description, checks, then every comment and review in order; the merge box and the composer close it.
 private struct Conversation: View {
@@ -449,9 +425,7 @@ private struct MergeBox: View {
                     decision.prefix(1).uppercased() + decision.dropFirst(), nil)
             }
             if let status = checks(of: item, repo: repo) {
-                row(status == .success ? "checkmark.circle.fill" : status == .failed ? "xmark.circle.fill" : "clock",
-                    status == .success ? theme.diffAddedText : status == .failed ? theme.diffRemovedText : theme.synString,
-                    status == .success ? "All checks have passed" : status == .failed ? "Some checks failed" : "Checks are running", nil)
+                row(CIStatusPill.symbol(status), CIStatusPill.color(status, theme), CIProgress.headline([], overall: status), nil)
             }
             HStack(spacing: theme.s3) {
                 MergeButton(repo: repo, model: model, item: item)
@@ -502,7 +476,9 @@ private struct MergeButton: View {
         // Drawn by hand: macOS greys out a prominent Menu, and the merge button has to stand out.
         let ciRunning = checks(of: item, repo: repo)?.isActive == true
         let merging = model.busy == "merge:\(item.number)"
-        let enabled = !item.isDraft && !ciRunning && model.busy == nil
+        // A check can stay pending for good (a workflow waiting for approval): the arrow still merges, after a warning.
+        let menuEnabled = !item.isDraft && model.busy == nil
+        let enabled = menuEnabled && !ciRunning
         HStack(spacing: 0) {
             Button { confirmMerge(repo: repo, model: model, item: item, method: method) } label: {
                 HStack(spacing: theme.s2) {
@@ -516,7 +492,9 @@ private struct MergeButton: View {
                 .padding(.horizontal, theme.s3).frame(height: Self.height).contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .help(item.isDraft ? "Mark it ready first" : ciRunning ? "Merging opens once the checks have finished" : "\(MergeBox.title(method)) (asks first)")
+            .disabled(!enabled)
+            .opacity(enabled || merging ? 1 : 0.55)
+            .help(item.isDraft ? "Mark it ready first" : ciRunning ? "Waits for the checks; the arrow merges anyway" : "\(MergeBox.title(method)) (asks first)")
             Rectangle().fill(.white.opacity(0.3)).frame(width: 1, height: Self.height - 10)
             Menu {
                 ForEach(MergeMethod.allCases) { m in
@@ -530,14 +508,14 @@ private struct MergeButton: View {
             }
             .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
             .frame(width: Self.height, height: Self.height)
-            .help("Pick another merge method")
+            .disabled(!menuEnabled)
+            .help(ciRunning ? "Merge now, without waiting for the checks" : "Pick another merge method")
         }
         .font(theme.body.weight(.semibold))
         .foregroundStyle(.white)
         .background(theme.stateOpen, in: RoundedRectangle(cornerRadius: theme.radius))
         .fixedSize()
-        .opacity(enabled || merging ? 1 : 0.45)
-        .disabled(!enabled)
+        .opacity(menuEnabled || merging ? 1 : 0.45)
     }
 }
 
@@ -580,14 +558,14 @@ private struct Composer: View {
                 if item.state == .open {
                     LoadingButton(title: hasText ? "Close with Comment" : "Close \(noun)", loading: model.busy == "close:\(item.number)") {
                         repo.confirmation = Confirmation(title: "Close \(ref)?", message: item.title, confirm: "Close") {
-                            await model.setOpen(false, number: item.number)
+                            await model.setOpen(false, number: item.number, withComment: true)
                         }
                     }
                     .foregroundStyle(theme.diffRemovedText)
                     .help(hasText ? "Post the comment, then close" : "Close without merging; asks first")
                 } else if item.state == .closed {
                     LoadingButton(title: hasText ? "Reopen with Comment" : "Reopen \(noun)", loading: model.busy == "reopen:\(item.number)") {
-                        await model.setOpen(true, number: item.number)
+                        await model.setOpen(true, number: item.number, withComment: true)
                     }
                     .help(hasText ? "Reopen, then post the comment" : "Reopen")
                 }
@@ -733,28 +711,6 @@ private struct MarkdownBlocks: View {
 
 }
 
-private struct FilterPill: View {
-    @Environment(\.theme) private var theme
-    let title: String
-    let symbol: String
-    let on: Bool
-    let action: () -> Void
-    @State private var hovering = false
-
-    var body: some View {
-        Button(action: action) {
-            Label(title, systemImage: symbol)
-                .font(theme.small)
-                .foregroundStyle(on ? theme.textPrimary : theme.textTertiary)
-                .padding(.horizontal, theme.s2).frame(height: 24)
-                .background(on ? theme.selection : hovering ? theme.hover : .clear, in: RoundedRectangle(cornerRadius: theme.radius))
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .onHover { hovering = $0 }
-        .accessibilityAddTraits(on ? .isSelected : [])
-    }
-}
 
 private struct StateIcon: View {
     @Environment(\.theme) private var theme
