@@ -16,6 +16,12 @@ import Testing
     #expect(MarkdownBlock.parse("```html\n<!-- kept -->\n```") == [.code("<!-- kept -->")])
   }
 
+  @Test func readsTaskListItems() {
+    #expect(MarkdownBlock.parse("- [x] done\n- [ ] todo\n* [X] also") == [
+      .task(done: true, "done"), .task(done: false, "todo"), .task(done: true, "also"),
+    ])
+  }
+
   @Test func keepsAnUnclosedFenceAsCode() {
     #expect(MarkdownBlock.parse("texte\n```\nfn()") == [.paragraph("texte"), .code("fn()")])
   }

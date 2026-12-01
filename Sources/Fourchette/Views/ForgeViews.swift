@@ -694,6 +694,13 @@ private struct MarkdownBlocks: View {
                 Text("•").foregroundStyle(theme.textTertiary)
                 inline(s)
             }
+        case .task(let done, let s):
+            HStack(alignment: .firstTextBaseline, spacing: theme.s2) {
+                Image(systemName: done ? "checkmark.square.fill" : "square")
+                    .foregroundStyle(done ? theme.diffAddedText : theme.textTertiary)
+                    .accessibilityLabel(done ? "Done" : "To do")
+                inline(s)
+            }
         case .quote(let s):
             inline(s).foregroundStyle(theme.textSecondary).padding(.leading, theme.s3)
                 .overlay(alignment: .leading) { Rectangle().fill(theme.fill).frame(width: 3) }
