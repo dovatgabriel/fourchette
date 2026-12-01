@@ -6,8 +6,10 @@ import SwiftUI
 /// status with duration and age, the pipeline and its commit, who ran it, its stages, then actions.
 struct PipelineListView: View {
     @Environment(\.theme) private var theme
+    let repo: Repository
     @Bindable var model: PipelinesModel
     @State private var width: CGFloat = 800
+    @State private var releasing = false
 
     static let statusWidth: CGFloat = 120
     static let actorWidth: CGFloat = 64
@@ -27,6 +29,9 @@ struct PipelineListView: View {
                 Spacer(minLength: 0)
                 if model.isLoading { ProgressView().controlSize(.small) }
                 IconButton(symbol: "arrow.clockwise", label: "Refresh") { model.reload() }
+                Button { releasing = true } label: { Label("Release", systemImage: "shippingbox") }
+                    .buttonStyle(.borderedProminent).controlSize(.small).tint(theme.stateOpen)
+                    .help("Publish a new version: runs this repository's release workflow, or creates the release and its tag")
             }
             .padding(.horizontal, theme.s3)
             .frame(height: 40)
@@ -58,6 +63,7 @@ struct PipelineListView: View {
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .task(id: ObjectIdentifier(model)) { await model.stayLive() }
+        .sheet(isPresented: $releasing) { ReleaseSheet(repo: repo, model: model) }
     }
 }
 
@@ -172,6 +178,88 @@ private struct Tag: View {
         Text(text).font(theme.small).foregroundStyle(theme.accent)
             .padding(.horizontal, 6).frame(height: 18)
             .background(theme.accentTint, in: Capsule())
+    }
+}
+
+/// A new release: which way it goes (the repository's workflow, or a release created directly), the version with
+/// one-click bumps, the workflow's other inputs, then the button that starts it all.
+private struct ReleaseSheet: View {
+    @Environment(\.theme) private var theme
+    @Environment(\.dismiss) private var dismiss
+    let repo: Repository
+    let model: PipelinesModel
+    @State private var draft: ReleaseDraft?
+    @State private var failure: String?
+
+    static let width: CGFloat = 520
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: theme.s4) {
+            Text("New Release").font(theme.title)
+            if let failure {
+                Text(failure).foregroundStyle(theme.diffRemovedText).textSelection(.enabled)
+            } else if let binding = Binding($draft) {
+                form(binding)
+            } else {
+                HStack(spacing: theme.s2) {
+                    ProgressView().controlSize(.small)
+                    Text("Looking for a release workflow…").foregroundStyle(theme.textSecondary)
+                }
+            }
+            HStack(spacing: theme.s3) {
+                Spacer(minLength: 0)
+                Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
+                LoadingButton(title: "Release \(draft?.tag ?? "")", loading: model.busy == "release", prominent: true, tint: theme.stateOpen) {
+                    guard let draft else { return }
+                    if await repo.release(draft) { dismiss() }
+                }
+                .keyboardShortcut(.return, modifiers: .command)
+                .disabled(draft?.tag == nil || model.busy != nil)
+            }
+        }
+        .padding(theme.s6)
+        .frame(width: Self.width)
+        .task {
+            do { draft = try await repo.prepareRelease() } catch { failure = error.localizedDescription }
+        }
+    }
+
+    @ViewBuilder private func form(_ draft: Binding<ReleaseDraft>) -> some View {
+        let d = draft.wrappedValue
+        Group {
+            switch d.plan {
+            case .workflow(let w):
+                Label("Runs the \(w.name) workflow (\(w.file)) on \(d.ref), like Run workflow on GitHub.", systemImage: "gearshape.2")
+            case .direct:
+                Label("Creates the release \(d.tag ?? "") and its tag on \(d.ref), with notes from the changes since \(d.latest?.tag ?? "the start"). Whatever runs on new tags starts from there.", systemImage: "tag")
+            }
+        }
+        .foregroundStyle(theme.textSecondary).fixedSize(horizontal: false, vertical: true)
+        LabeledContent("Version") {
+            HStack(spacing: theme.s2) {
+                TextField("1.4.0", text: draft.version).textFieldStyle(.roundedBorder).frame(width: 120)
+                if let latest = d.latest {
+                    ForEach([("Patch", latest.nextPatch), ("Minor", latest.nextMinor), ("Major", latest.nextMajor)], id: \.0) { name, next in
+                        Button(name) { draft.wrappedValue.version = next.number }.help(next.tag)
+                    }
+                }
+            }
+        }
+        if let latest = d.latest { Text("Latest: \(latest.tag)").font(theme.small).foregroundStyle(theme.textTertiary) }
+        LabeledContent("Branch") { TextField("main", text: draft.ref).textFieldStyle(.roundedBorder).frame(width: 200) }
+        if case .workflow(let w) = d.plan {
+            ForEach(w.inputs.filter { !$0.isVersion }, id: \.name) { input in
+                let value = Binding(get: { draft.wrappedValue.inputs[input.name] ?? "" }, set: { draft.wrappedValue.inputs[input.name] = $0 })
+                LabeledContent(input.name) {
+                    if input.options.isEmpty {
+                        TextField(input.description, text: value).textFieldStyle(.roundedBorder)
+                    } else {
+                        Picker("", selection: value) { ForEach(input.options, id: \.self) { Text($0).tag($0) } }.labelsHidden()
+                    }
+                }
+                .help(input.description)
+            }
+        }
     }
 }
 

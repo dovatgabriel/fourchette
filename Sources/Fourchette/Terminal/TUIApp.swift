@@ -261,12 +261,12 @@ final class TUIApp {
         let values = prompt.fields.map { $0.value.trimmingCharacters(in: .whitespaces) }
         Task { await prompt.run(values) }
         return
-      case .tab, .down:
-        field = (field + 1) % prompt.fields.count
-        cursor = prompt.fields[field].value.count
-      case .backTab, .up:
-        field = (field + prompt.fields.count - 1) % prompt.fields.count
-        cursor = prompt.fields[field].value.count
+      case .tab, .down, .backTab, .up:
+        // Moving to another field edits nothing: leave before the value is written back.
+        let step = key == .tab || key == .down ? 1 : prompt.fields.count - 1
+        field = (field + step) % prompt.fields.count
+        overlay = .prompt(prompt, field: field, cursor: prompt.fields[field].value.count)
+        return
       case .left: cursor = max(0, cursor - 1)
       case .right: cursor = min(value.count, cursor + 1)
       case .home, .ctrl("a"): cursor = 0

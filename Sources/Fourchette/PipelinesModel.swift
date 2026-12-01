@@ -88,15 +88,20 @@ final class PipelinesModel {
   func cancel(_ run: CIRun) async { await perform("cancel:\(run.id)") { try await $0.cancel(run) } }
   func retry(_ job: CIJob) async { await perform("job:\(job.id)") { try await $0.retry(job) } }
 
-  private func perform(_ key: String, _ action: (CIClient) async throws -> Void) async {
+  /// Starts a release (see `Repository.release`). Returns false when it failed; the reason went to the banner.
+  func release(_ action: (CIClient) async throws -> Void) async -> Bool { await perform("release", action) }
+
+  @discardableResult
+  private func perform(_ key: String, _ action: (CIClient) async throws -> Void) async -> Bool {
     busy = key
     defer { busy = nil }
     do {
       try await action(client)
     } catch {
       report(error.localizedDescription)
-      return
+      return false
     }
     reload()
+    return true
   }
 }
