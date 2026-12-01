@@ -12,8 +12,13 @@ import Testing
     #expect(CIClient.parseRemote("/Users/me/repos/local.git") == nil)
   }
 
-  @Test func detectNeedsAKnownHost() {
-    #expect(CIClient.detect(remoteURL: "git@bitbucket.org:a/b.git", root: URL(fileURLWithPath: "/")) == nil)
+  @Test func detectNeedsAKnownHost() async {
+    #expect(await CIClient.detect(remoteURL: "git@bitbucket.org:a/b.git", root: URL(fileURLWithPath: "/")) == nil)
+  }
+
+  @Test func sshAliasesResolveToTheirHost() {
+    #expect(CIClient.sshHostname(fromConfig: "user git\nhostname gitlab.com\nport 22\n") == "gitlab.com")
+    #expect(CIClient.sshHostname(fromConfig: "user git\n") == nil)
   }
 
   @Test func githubChecksRollUpToTheWorstStatus() throws {
