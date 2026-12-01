@@ -1,6 +1,5 @@
 import AppKit
 import Foundation
-import GitKit
 import Observation
 
 /// Open tabs and recent repositories. Restores the tabs from the previous launch.
@@ -18,10 +17,6 @@ final class AppModel {
     }
   }
 
-  /// A newer release than this build, shown in the top bar; nil when up to date, offline, or a development build.
-  private(set) var update: AppRelease?
-
-  static let repository = "dovatgabriel/fourchette"
   private static let ciKey = "ciEnabled"
   private let recentsKey = "recentRepositories"
   private let openKey = "openRepositories"
@@ -41,18 +36,6 @@ final class AppModel {
       for url in reopen { await open(url, persist: false) }
       saveOpenTabs()  // drops tabs whose repository is gone, so their error doesn't come back at every launch
       for url in args { await open(url) }
-    }
-    Task { await checkForUpdate() }
-  }
-
-  /// shortcut: once per launch; a periodic check would help people who keep the app open for weeks.
-  private func checkForUpdate() async {
-    guard let current = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String else { return }
-    do {
-      let latest = try await Updates.latest(repository: Self.repository)
-      if Updates.isNewer(latest.version, than: current) { update = latest }
-    } catch {
-      NSLog("update check failed: \(error.localizedDescription)")
     }
   }
 
