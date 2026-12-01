@@ -4,7 +4,7 @@ Short log of choices that are not obvious from the code.
 
 ## Build & structure
 - **Swift Package, no Xcode project.** `swift build` / `swift test` work from the CLI. The app is an executable target run as a regular SwiftUI app; an `.app` bundle (Info.plist, icon) gets added by a small script when needed.
-- **Two modules.** `GitKit` (process, parsing, models, graph layout: no UI, fully tested) and `Fourchette` (SwiftUI app). Views never import `Foundation.Process`.
+- **Three modules.** `GitKit` (process, parsing, models, graph layout: no UI, fully tested), `TerminalKit` (terminal drawing and keys, no git, tested) and `Fourchette` (the SwiftUI app and the terminal app). Views never import `Foundation.Process`.
 - **Swift Testing** (`import Testing`) over XCTest: ships with the toolchain, nicer expectations.
 - **No external dependency** so far.
 
@@ -74,6 +74,15 @@ Short log of choices that are not obvious from the code.
 - glab reads the keyring's token for a host even from an empty directory, so a login only counts as finished once its directory holds a token.
 - Hosts without a browser login can take a pasted token, kept in the login Keychain and passed as `GITLAB_TOKEN` (with `GITLAB_HOST`, since glab sends an environment token only to known hosts) or `GH_TOKEN` / `GH_ENTERPRISE_TOKEN`.
 - Each repository uses the account picked above its request list. With none picked, the default login if it can see the project, else the first account that can, remembered for next time: one extra request at most, only when other accounts exist for that host.
+
+## Terminal
+- The terminal version is the same executable: run as `fourchette` (a symlink) or with `--tui`, it draws in the terminal instead of starting the Mac app, on the very same models (`Repository`, `ForgeModel`, `PipelinesModel`, `ReviewModel`). No second copy of any git or forge logic.
+- Through a symlink macOS doesn't see the app bundle, so settings would land in another defaults domain: the command restarts itself (`execv`) from its real path inside the app. The Install button in Settings → About links `fourchette` from the first writable folder of `/opt/homebrew/bin`, `/usr/local/bin`, `~/.local/bin`, and never replaces a `fourchette` that isn't Fourchette.
+- Started inside a repository it shows that repository; elsewhere it lists the repositories one or two levels below (plus the Mac app's recent ones) and opens each in a tab.
+- `TerminalKit` has no dependency: raw mode through termios, alternate screen, a cell canvas diffed row by row into escape sequences, a key decoder for UTF-8 and escape sequences, display width with wide characters counted twice. The terminal is restored on exit, Ctrl-C, kill and crash signals.
+- Keys are read on their own thread with `poll`, so it can pause while an editor or a login owns the terminal. The main actor runs on the main run loop (`dispatchMain` would run it from a worker thread), and the screen is redrawn every 100 ms from model state: only changed rows are sent.
+- Long text (commit message, comment, request for changes, new issue) goes through `$VISUAL` / `$EDITOR`, like `git commit`; everything below a scissors line is dropped, an empty text cancels. Logins (`gh` / `glab auth login`) run right in the terminal.
+- Same palette as the dark theme in 24-bit color, on the terminal's own background. Below 110 columns the list and the detail take turns instead of sharing the screen; below 80 the sidebar hides.
 
 ## Graph
 - Lanes never move sideways. A freed lane leaves a hole that the next branch reuses. Only edges touching a node are diagonal, so there are no confusing crossings.

@@ -56,6 +56,15 @@ No libgit2 and no dependencies: Fourchette drives the `git` binary through stabl
 
 The app is signed with a Developer ID and notarized by Apple, so it opens without any warning. Fourchette uses the `git` that ships with macOS (`/usr/bin/git`); if it isn't installed yet, macOS offers to install the Command Line Tools the first time.
 
+## In the terminal
+
+The same app runs full screen in a terminal: history and diffs, local changes (stage by file, hunk or line, commit), branches, tags and stashes, pull/merge requests and issues, CI/CD with job logs, the AI review and accounts. It shares the Mac app's settings and accounts.
+
+1. In Fourchette, open **Settings → About** and click **Install the fourchette Command**.
+2. In a terminal, run `fourchette` inside a repository to open it, or in a folder of repositories to pick them and open each in a tab.
+
+Press <kbd>?</kbd> for every key. Commit messages, comments and new issues open in your `$EDITOR`, like `git commit`.
+
 ## Keyboard
 
 | Shortcut | Action |
@@ -81,6 +90,7 @@ swift test
 ```sh
 swift run Fourchette                   # opens the welcome screen
 swift run Fourchette ~/code/my-repo    # opens that repository
+swift run Fourchette --tui             # the terminal version, here
 ```
 
 ### Build the app and DMG

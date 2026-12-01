@@ -453,6 +453,75 @@ struct VendorIcon: View {
 }
 
 /// The app, its developer and the people who contributed, as GitHub counts them.
+/// Installs `fourchette`, the terminal version: a symlink to this app's executable in a folder already on PATH.
+private struct CommandLineRow: View {
+    @State private var installed = TerminalCommand.installedPath
+    @State private var problem: String?
+
+    var body: some View {
+        LabeledContent("Terminal") {
+            if let installed {
+                Text("`fourchette` → \(installed)").textSelection(.enabled).foregroundStyle(.secondary)
+            } else if TerminalCommand.canInstall {
+                Button("Install the fourchette Command") {
+                    do {
+                        let link = try TerminalCommand.install()
+                        installed = link
+                        let folder = (link as NSString).deletingLastPathComponent
+                        let onPath = (ProcessInfo.processInfo.environment["PATH"] ?? "").split(separator: ":").contains { $0 == folder }
+                        problem = onPath ? nil : "\(folder) isn't on your PATH yet: add it in your shell profile."
+                    } catch {
+                        problem = error.localizedDescription
+                    }
+                }
+            } else {
+                Text("Available from the installed app").foregroundStyle(.secondary)
+            }
+        }
+        if let problem { Text(problem).font(.callout).foregroundStyle(.red).textSelection(.enabled) }
+    }
+}
+
+enum TerminalCommand {
+    struct NoFolder: Error, LocalizedError {
+        let command: String
+        var errorDescription: String? { "No writable folder on your PATH. Run this in a terminal: \(command)" }
+    }
+
+    /// Only from the app bundle: a development build's executable moves with every build.
+    static var canInstall: Bool { Bundle.main.bundleURL.pathExtension == "app" }
+
+    private static var executable: String { Bundle.main.executableURL?.resolvingSymlinksInPath().path ?? "" }
+
+    /// The folders that usually hold user commands, in PATH order of preference.
+    private static var folders: [String] {
+        let path = (ProcessInfo.processInfo.environment["PATH"] ?? "").split(separator: ":").map(String.init)
+        let local = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".local/bin").path
+        return ["/opt/homebrew/bin", "/usr/local/bin", local].filter { path.contains($0) || $0 == local }
+    }
+
+    /// Where `fourchette` already points to this app, if anywhere.
+    static var installedPath: String? {
+        folders.map { "\($0)/fourchette" }.first {
+            (try? FileManager.default.destinationOfSymbolicLink(atPath: $0)).map { URL(fileURLWithPath: $0).resolvingSymlinksInPath().path } == executable
+        }
+    }
+
+    static func install() throws -> String {
+        let fm = FileManager.default
+        guard let folder = folders.first(where: { fm.isWritableFile(atPath: $0) }) ?? folders.last else {
+            throw NoFolder(command: "sudo ln -sf '\(executable)' /usr/local/bin/fourchette")
+        }
+        try fm.createDirectory(atPath: folder, withIntermediateDirectories: true)
+        let link = "\(folder)/fourchette"
+        // Replaces only an older link to a Fourchette app, never someone else's `fourchette`.
+        if let old = try? fm.destinationOfSymbolicLink(atPath: link), old.hasSuffix("/Contents/MacOS/Fourchette") { try fm.removeItem(atPath: link) }
+        guard !fm.fileExists(atPath: link) else { throw NoFolder(command: "sudo ln -sf '\(executable)' \(link)") }
+        try fm.createSymbolicLink(atPath: link, withDestinationPath: executable)
+        return link
+    }
+}
+
 private struct AboutSection: View {
     @State private var contributors: [Contributor]?
     @State private var failure: String?
@@ -484,6 +553,7 @@ private struct AboutSection: View {
             LabeledContent("Source code") {
                 Link("github.com/\(Self.repository)", destination: URL(string: "https://github.com/\(Self.repository)")!)
             }
+            CommandLineRow()
             VStack(alignment: .leading, spacing: 6) {
                 Text("Contributors")
                 if let contributors {
