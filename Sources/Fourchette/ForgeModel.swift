@@ -33,8 +33,10 @@ final class ForgeModel {
   var selectedFile: String?
   /// The comment being written, kept per model so switching tabs doesn't lose it.
   var draft = ""
-  /// An action is running: buttons are disabled meanwhile.
-  private(set) var busy = false
+  /// The action running, e.g. "merge:12": its button shows a spinner, the others are disabled meanwhile.
+  private(set) var busy: String?
+  /// Who the CLI acts as: GitHub and GitLab refuse an approval of one's own request, so it isn't offered.
+  private(set) var viewer: String?
 
   private var listTask: Task<Void, Never>?
   private var detailTask: Task<Void, Never>?
@@ -49,8 +51,22 @@ final class ForgeModel {
   var numberPrefix: String { kind == .issue ? "#" : client.provider.numberPrefix }
 
   func loadIfNeeded() {
-    if !loaded { reload() }
+    guard !loaded else { return }
+    reload()
+    Task {
+      do {
+        viewer = try await client.viewer()
+      } catch {
+        NSLog("forge: couldn't tell who is signed in: \(error.localizedDescription)")
+      }
+    }
   }
+
+  func isOwn(_ item: ForgeItem) -> Bool { viewer?.caseInsensitiveCompare(item.author) == .orderedSame }
+
+  /// Token accounts on this host, for the account picker.
+  var accounts: [ForgeAccounts.Account] { ForgeAccounts.all.filter { $0.host == client.host } }
+  var account: ForgeAccounts.Account? { ForgeAccounts.choice(for: client) }
 
   func reload() {
     loaded = true
@@ -106,44 +122,47 @@ final class ForgeModel {
     guard let number = selected else { return }
     let body = draft.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !body.isEmpty else { return }
-    if await perform({ try await $0.comment(self.kind, number: number, body: body) }) { draft = "" }
+    if await perform("comment", { try await $0.comment(self.kind, number: number, body: body) }) { draft = "" }
   }
 
   func review(_ verdict: ReviewVerdict) async {
     guard let number = selected else { return }
     let body = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-    if await perform({ try await $0.review(number, verdict: verdict, body: body) }) { draft = "" }
+    if await perform(verdict == .approve ? "approve" : "requestChanges", { try await $0.review(number, verdict: verdict, body: body) }) { draft = "" }
   }
 
-  func setOpen(_ open: Bool) async {
-    guard let number = selected else { return }
-    await perform { try await $0.setOpen(self.kind, number: number, open: open) }
+  /// Closes or reopens, with the draft posted first as a comment when there is one.
+  func setOpen(_ open: Bool, number: Int) async {
+    let body = number == selected ? draft.trimmingCharacters(in: .whitespacesAndNewlines) : ""
+    let key = "\(open ? "reopen" : "close"):\(number)"
+    if !body.isEmpty {
+      guard await perform(key, { try await $0.comment(self.kind, number: number, body: body) }) else { return }
+      draft = ""
+    }
+    await perform(key) { try await $0.setOpen(self.kind, number: number, open: open) }
   }
 
-  func merge(_ method: MergeMethod) async {
-    guard let number = selected else { return }
-    await perform { try await $0.merge(number, method: method) }
+  func merge(_ number: Int, method: MergeMethod) async {
+    await perform("merge:\(number)") { try await $0.merge(number, method: method) }
   }
 
-  func setDraft(_ draft: Bool) async {
-    guard let number = selected else { return }
-    await perform { try await $0.setDraft(number, draft: draft) }
+  func setDraft(_ draft: Bool, number: Int) async {
+    await perform("draft:\(number)") { try await $0.setDraft(number, draft: draft) }
   }
 
-  func checkout() async {
-    guard let number = selected else { return }
-    await perform { try await $0.checkout(number) }
+  func checkout(_ number: Int) async {
+    await perform("checkout:\(number)") { try await $0.checkout(number) }
   }
 
   func createIssue(title: String, body: String) async {
-    await perform { try await $0.createIssue(title: title, body: body) }
+    await perform("issue") { try await $0.createIssue(title: title, body: body) }
   }
 
   /// Runs an action, then reloads the list and the open item so they show its effect. Returns false when it failed.
   @discardableResult
-  private func perform(_ action: (CIClient) async throws -> Void) async -> Bool {
-    busy = true
-    defer { busy = false }
+  private func perform(_ key: String, _ action: (CIClient) async throws -> Void) async -> Bool {
+    busy = key
+    defer { busy = nil }
     do {
       try await action(client)
     } catch {

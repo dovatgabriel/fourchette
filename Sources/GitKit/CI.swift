@@ -85,19 +85,34 @@ public actor CIClient {
 
   public nonisolated let provider: Provider
   let toolPath: String
-  let host: String
+  public nonisolated let host: String
   /// "owner/repo" on GitHub, "group/subgroup/project" on GitLab.
-  let project: String
+  public nonisolated let project: String
   let root: URL
+  /// An account's token instead of the CLI's own login, for a second account on the same host.
+  let token: String?
 
   public static let logTailLines = 400
 
-  init(provider: Provider, toolPath: String, host: String, project: String, root: URL) {
+  init(provider: Provider, toolPath: String, host: String, project: String, root: URL, token: String? = nil) {
     self.provider = provider
     self.toolPath = toolPath
     self.host = host
     self.project = project
     self.root = root
+    self.token = token
+  }
+
+  /// The same repository, acting as the account behind `token` (nil: the CLI's own login).
+  public nonisolated func signedIn(with token: String?) -> CIClient {
+    CIClient(provider: provider, toolPath: toolPath, host: host, project: project, root: root, token: token)
+  }
+
+  /// A client for any project on `host`, to check a token before saving it.
+  public static func checking(_ provider: Provider, host: String, token: String) -> CIClient? {
+    Subprocess.findTool(provider.tool).map {
+      CIClient(provider: provider, toolPath: $0, host: host, project: "", root: FileManager.default.temporaryDirectory, token: token)
+    }
   }
 
   /// A client for the repository behind `remoteURL`, or nil when its host isn't recognised or the CLI isn't installed.
@@ -197,6 +212,12 @@ public actor CIClient {
     env["GH_PROMPT_DISABLED"] = "1"
     env["GH_NO_UPDATE_NOTIFIER"] = "1"
     env["NO_COLOR"] = "1"
+    if let token {
+      switch provider {
+      case .github: (env["GH_TOKEN"], env["GH_ENTERPRISE_TOKEN"]) = (token, token)
+      case .gitlab: env["GITLAB_TOKEN"] = token
+      }
+    }
     let result: Subprocess.Result
     do {
       result = try await Subprocess.run(toolPath, args, in: root, environment: env)

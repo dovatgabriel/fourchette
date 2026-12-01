@@ -24,7 +24,7 @@ Short log of choices that are not obvious from the code.
 
 ## CI
 - Off by default, enabled in Settings: it spawns `gh` / `glab` in the background and spends the user's API quota. Toggling applies to every open tab.
-- Pipelines go through the `gh` / `glab` CLIs (`gh api …/check-runs`, `gh pr list`, `glab api projects/:id/pipelines…`): their login is reused, so the app stores no token. GitHub vs GitLab is decided by "github" / "gitlab" in the `origin` host.
+- Pipelines go through the `gh` / `glab` CLIs (`gh api …/check-runs`, `gh pr list`, `glab api projects/:id/pipelines…`): their login is reused. GitHub vs GitLab is decided by "github" / "gitlab" in the `origin` host.
 - The CLIs are looked up in `PATH` plus `/opt/homebrew/bin` and `/usr/local/bin`, since an app launched from Finder gets a minimal `PATH`.
 - GitHub status rolls up check runs and workflow runs: a job that `needs` another only becomes a check run once queued, while its workflow run stays in progress in between.
 - Badges cost one call: the 100 latest workflow runs (GitHub) or pipelines (GitLab), plus the check rollup that `gh pr list` returns per PR. Jobs are loaded only for the commit open in the detail pane, which shows a Checks section only when that commit had CI.
@@ -38,6 +38,8 @@ Short log of choices that are not obvious from the code.
 - Each comment carries a verbatim copy of its lines; it is re-anchored on that copy, falls back to a whole-file comment when it can't be found, and Apply refuses rather than guess. After an apply, the file's other comments are re-anchored on the new content.
 - Symlinked files are never read for a review: the target may be a secret outside the repository, and applying a suggestion would replace the link with a plain file.
 - Reviews live in memory only; a new review replaces the previous one.
+- Each file shows only its diff lines within 3 lines of a comment, regrouped into hunks: a new or rewritten file would otherwise show whole.
+- A comment copies as a prompt (place, severity, message, suggestion) to paste into a coding agent that already has the repository open; nothing can push text into a running CLI session.
 - The review opens in the detail pane from the Review button at the top right of the history, as one column (summary, then each file with comments, its diff carrying them). Picking a commit brings its detail back.
 - Providers are grouped by vendor, login before key: Anthropic (Claude Code CLI or API key), OpenAI (Codex CLI or API key), Google (API key only: Google moved personal-account logins from Gemini CLI to another tool, and Gemini CLI has neither a schema nor a read-only mode), Local (any OpenAI-compatible server: LM Studio, Ollama's `/v1`).
 - Login providers drive the vendor's CLI with its saved login, so no key is stored. Codex runs `codex exec --sandbox read-only --ignore-user-config --ephemeral --output-schema … --output-last-message …` with the prompt on stdin. Unlike Claude Code it has no per-file deny rules: the prompt asks it to stay away from secrets.
@@ -54,6 +56,22 @@ Short log of choices that are not obvious from the code.
 - A request's diff comes from `gh pr diff` / `glab mr diff --raw` and goes through the same parser and `DiffView` as commits.
 - Merge and close ask first; GitLab merges with `--auto-merge=false` so it merges now instead of waiting on the pipeline. GitLab has no "request changes": only approve/revoke.
 - Comment bodies render inline markdown only. Inline review threads, label/assignee editing and creating requests are left to the browser.
+- Laid out like GitHub: list rows with state icon, title, colored labels, checks, review decision and author, plus hover actions and a context menu with every action; the detail has a solid state pill, a timeline of comment cards, a merge box (draft, conflicts, reviews, checks, then a merge button remembering its method) and a composer that can close or reopen with the comment.
+- Approve and request changes are hidden on the viewer's own requests: both forges refuse them. The viewer comes from `gh api user` / `glab api user`.
+- A request's files sit beside the diff when the pane is at least 640 pt wide, stacked otherwise.
+- Merge is a green split button in the header and the merge box: a click merges with the last method used (asking first), the arrow picks another. It stays locked while the draft flag is on or the checks still run.
+- Each action button shows a spinner in place of its title while it runs; the other actions wait meanwhile.
+- Descriptions and comments render headings, list items, quotes and fenced code as blocks, the rest as inline markdown; HTML comments are hidden like on the forges.
+
+## CI/CD tab
+- A sidebar entry beside Pull Requests and Issues, CI setting on or off, through the same CLI login. Laid out like GitLab's pipeline table: status with duration and age, pipeline number, commit title, ref and sha, who ran it, a stage graph, and actions.
+- The 50 latest pipelines (GitHub: workflow runs). Jobs load per row as it comes on screen, for its stage graph, then stay cached; only running ones are read again. The list refreshes every 10 s while the tab is open and something runs.
+- The detail has GitLab's tabs: the pipeline graph (one column per stage, GitHub jobs in a single column), all jobs, failed jobs. A click on a finished job opens its log; retry and cancel act on the pipeline (GitHub: `gh run rerun --failed`, `gh run cancel`).
+
+## Accounts
+- Settings shows who `gh` and `glab` are signed in as (`auth status`) and opens `gh|glab auth login` in Terminal through the same `.command` file as the review CLIs.
+- glab keeps one account per host, so a second account on the same host is added with a personal access token, checked by asking the forge who it belongs to. Tokens go in the login Keychain, never UserDefaults; the CLI then runs with `GITLAB_TOKEN` (or `GH_TOKEN` / `GH_ENTERPRISE_TOKEN`) for that repository only.
+- The account is picked per repository (host + project) from the list header and applies to lists, actions and CI.
 
 ## Graph
 - Lanes never move sideways. A freed lane leaves a hole that the next branch reuses. Only edges touching a node are diagonal, so there are no confusing crossings.
@@ -73,7 +91,7 @@ Short log of choices that are not obvious from the code.
 - Graph density follows Fork: 22 pt rows (18 compact), 10 pt between lanes, 2.5 pt node radius (2 compact), 1.25 pt lines, 16 pt badges.
 
 ## App shell
-- Custom tab bar in a hidden title bar (one tab per repo, like Fork). Open tabs are restored at launch; up to 12 recents.
+- Custom tab bar in a hidden title bar (one tab per repo, like Fork). Only the top bar drags the window: a draggable background turns every drag over text into a window move, so nothing could be selected. Open tabs are restored at launch; up to 12 recents.
 - History list is an `NSTableView` (virtualized, fixed row height) whose cells host a reused SwiftUI row; the graph is drawn per row in a `Canvas`. 50k commits: first page on screen in ~0.12 s, full history in ~1.6 s (release build).
 - Avatars are local initials on a muted color derived from the email. No Gravatar: it would send every author's email hash to a third party.
 - Layout under pressure: the detail pane takes at most 55% of the space; secondary columns step aside (author name < 720 pt, avatar < 560 pt, date < 440 pt); the sidebar auto-hides below 900 pt.

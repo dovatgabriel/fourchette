@@ -24,6 +24,10 @@ struct SidebarView: View {
                             repo.sidebar = .issues
                         }
                     }
+                    if let pipelines = repo.pipelines {
+                        SidebarRow(title: "CI/CD", symbol: "gearshape.2", ci: pipelines.runs.first?.status,
+                                   selected: repo.sidebar == .pipelines) { repo.sidebar = .pipelines }
+                    }
                 }
                 if !repo.branches.isEmpty {
                     Section(title: "Branches") {

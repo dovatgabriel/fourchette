@@ -137,3 +137,25 @@ struct GraphCell: View {
         .accessibilityHidden(true)
     }
 }
+
+/// A text button that shows a spinner in place of its title while its action runs, keeping its width.
+struct LoadingButton: View {
+    let title: String
+    let loading: Bool
+    var prominent = false
+    var tint: Color? = nil
+    let action: @MainActor () async -> Void
+
+    var body: some View {
+        let button = Button { Task { await action() } } label: {
+            Text(title).opacity(loading ? 0 : 1)
+                .overlay { if loading { ProgressView().controlSize(.mini) } }
+        }
+        .controlSize(.small)
+        .tint(tint)
+        Group {
+            if prominent { button.buttonStyle(.borderedProminent) } else { button }
+        }
+        .accessibilityValue(loading ? "In progress" : "")
+    }
+}

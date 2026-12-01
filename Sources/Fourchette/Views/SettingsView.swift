@@ -2,26 +2,64 @@ import AppKit
 import GitKit
 import SwiftUI
 
-/// ⌘, window.
+/// ⌘, window: one pane per topic, picked in a sidebar.
 struct SettingsView: View {
     @Environment(AppModel.self) private var model
+    @AppStorage("settingsPane") private var pane = Pane.review
 
-    static let width: CGFloat = 540
+    enum Pane: String, CaseIterable, Identifiable {
+        case review, accounts, ci, about
+
+        var id: String { rawValue }
+
+        var title: String {
+            switch self {
+            case .review: "Code Review"
+            case .accounts: "GitHub & GitLab"
+            case .ci: "Continuous Integration"
+            case .about: "About"
+            }
+        }
+
+        var symbol: String {
+            switch self {
+            case .review: "sparkles"
+            case .accounts: "person.2"
+            case .ci: "checkmark.seal"
+            case .about: "info.circle"
+            }
+        }
+    }
+
+    static let size = CGSize(width: 760, height: 600)
+    static let sidebarWidth: CGFloat = 190
 
     var body: some View {
         @Bindable var model = model
-        Form {
-            ReviewSettingsSection()
-            Section("Continuous Integration") {
-                Toggle("Show pipelines and pull/merge requests", isOn: $model.ciEnabled)
-                Text("Uses the gh (GitHub) or glab (GitLab) command-line tool you're logged into; no token is stored. Checks every 10 seconds while a pipeline runs, every minute otherwise, and not while Fourchette is in the background.")
-                    .font(.callout).foregroundStyle(.secondary)
+        NavigationSplitView {
+            List(Pane.allCases, selection: Binding(get: { pane }, set: { if let p = $0 { pane = p } })) { p in
+                Label(p.title, systemImage: p.symbol).tag(p)
             }
-            AboutSection()
+            .navigationSplitViewColumnWidth(Self.sidebarWidth)
+            .toolbar(removing: .sidebarToggle)
+        } detail: {
+            Form {
+                switch pane {
+                case .review: ReviewSettingsSection()
+                case .accounts: ForgeAccountsSection()
+                case .ci:
+                    Section("Continuous Integration") {
+                        Toggle("Show pipelines and pull/merge requests", isOn: $model.ciEnabled)
+                        Text("Checks every 10 seconds while a pipeline runs, every minute otherwise, and not while Fourchette is in the background.")
+                            .font(.callout).foregroundStyle(.secondary)
+                    }
+                case .about: AboutSection()
+                }
+            }
+            .formStyle(.grouped)
+            .navigationTitle(pane.title)
         }
-        .formStyle(.grouped)
-        .frame(width: Self.width)
-        .fixedSize(horizontal: false, vertical: true)
+        .frame(width: Self.size.width, height: Self.size.height)
     }
 }
 
@@ -131,6 +169,114 @@ private struct ReviewSettingsSection: View {
         } catch {
             keyError = error.localizedDescription
         }
+    }
+}
+
+/// The gh and glab logins, plus accounts added with a token for a second account on the same host.
+private struct ForgeAccountsSection: View {
+    /// nil until `auth status` answers: it checks each token online and takes a moment.
+    @State private var logins: [CIClient.Provider: [ForgeLogin.Login]]?
+    @State private var accounts = ForgeAccounts.all
+    @State private var host = "gitlab.com"
+    @State private var token = ""
+    @State private var adding = false
+    @State private var problem: String?
+
+    var body: some View {
+        Section("GitHub & GitLab") {
+            loginRow(.github, name: "GitHub", tool: "gh")
+            loginRow(.gitlab, name: "GitLab", tool: "glab")
+            Text("Pull requests, issues and CI go through these command-line tools and their login. Sign-in opens a Terminal window; come back here once it's done.")
+                .font(.callout).foregroundStyle(.secondary)
+            ForEach(accounts) { account in
+                HStack {
+                    Image(systemName: "key").foregroundStyle(.secondary)
+                    Text("\(account.user) on \(account.host)")
+                    Spacer(minLength: 0)
+                    Button("Remove") { remove(account) }
+                }
+            }
+            HStack {
+                TextField("Host", text: $host, prompt: Text("gitlab.com")).frame(width: 130)
+                SecureField("Token", text: $token, prompt: Text("Personal access token"))
+                if adding {
+                    ProgressView().controlSize(.small)
+                } else {
+                    Button("Add Account") { Task { await add() } }
+                        .disabled(token.trimmingCharacters(in: .whitespaces).isEmpty)
+                }
+            }
+            .labelsHidden()
+            Text("Another account on the same host: paste one of its tokens (api scope). It stays in the macOS Keychain; pick the account per repository above the pull/merge request list.")
+                .font(.callout).foregroundStyle(.secondary)
+            if let problem { Text(problem).font(.callout).foregroundStyle(.red).textSelection(.enabled) }
+        }
+        .task { await refresh() }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            Task { await refresh() }
+        }
+    }
+
+    @ViewBuilder private func loginRow(_ provider: CIClient.Provider, name: String, tool: String) -> some View {
+        let held = logins?[provider] ?? []
+        HStack(spacing: 8) {
+            if logins == nil {
+                ProgressView().controlSize(.small)
+                Text("Checking \(name)…").foregroundStyle(.secondary)
+            } else if !ForgeLogin.isInstalled(provider) {
+                Image(systemName: "arrow.down.circle").foregroundStyle(.secondary)
+                Text("\(name): install it with `brew install \(tool)`.").textSelection(.enabled)
+            } else if held.isEmpty {
+                Image(systemName: "person.crop.circle.badge.exclamationmark").foregroundStyle(.orange)
+                Text("\(name) isn't signed in.")
+            } else {
+                Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+                Text("\(name): " + held.map { "\($0.user) on \($0.host)" }.joined(separator: ", ")).lineLimit(2)
+            }
+            Spacer(minLength: 0)
+            if logins != nil && ForgeLogin.isInstalled(provider) {
+                Button(held.isEmpty ? "Sign In…" : "Add Login…") { signIn(tool) }
+            }
+        }
+    }
+
+    private func refresh() async {
+        async let github = ForgeLogin.logins(.github)
+        async let gitlab = ForgeLogin.logins(.gitlab)
+        logins = [.github: await github, .gitlab: await gitlab]
+        accounts = ForgeAccounts.all
+    }
+
+    private func signIn(_ tool: String) {
+        do {
+            try ReviewSettings.openInTerminal("\(tool) auth login")
+            problem = nil
+        } catch {
+            problem = error.localizedDescription
+        }
+    }
+
+    private func add() async {
+        adding = true
+        defer { adding = false }
+        do {
+            _ = try await ForgeAccounts.add(host: host, token: token.trimmingCharacters(in: .whitespacesAndNewlines))
+            token = ""
+            problem = nil
+        } catch {
+            problem = error.localizedDescription
+        }
+        accounts = ForgeAccounts.all
+    }
+
+    private func remove(_ account: ForgeAccounts.Account) {
+        do {
+            try ForgeAccounts.remove(account)
+            problem = nil
+        } catch {
+            problem = error.localizedDescription
+        }
+        accounts = ForgeAccounts.all
     }
 }
 

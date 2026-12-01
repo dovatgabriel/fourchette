@@ -40,6 +40,12 @@ public enum ReviewVerdict: Sendable {
   case approve, requestChanges
 }
 
+public struct ForgeLabel: Hashable, Sendable {
+  public let name: String
+  /// "d73a4a" without the hash, nil when the forge didn't send it.
+  public let color: String?
+}
+
 /// One pull/merge request or issue in a list. The branch fields are nil for issues.
 public struct ForgeItem: Identifiable, Hashable, Sendable {
   public var id: Int { number }
@@ -49,13 +55,15 @@ public struct ForgeItem: Identifiable, Hashable, Sendable {
   public let isDraft: Bool
   public let author: String
   public let updatedAt: Date?
-  public let labels: [String]
+  public let labels: [ForgeLabel]
   public let url: URL?
   public let branch: String?
   public let baseBranch: String?
   public let sha: String?
   /// Rollup of the head commit's checks when the listing provides it (GitHub requests), nil otherwise.
   public let status: CIStatus?
+  /// GitHub's review decision ("approved", "changes requested", "review required"), nil when none or on GitLab.
+  public let reviewDecision: String?
 }
 
 /// A comment, or a review with its verdict ("approved", "changes requested").
@@ -72,9 +80,9 @@ public struct ForgeDetail: Hashable, Sendable {
   public let body: String
   public let assignees: [String]
   public let comments: [ForgeComment]
-  /// GitHub's review decision ("approved", "changes requested", "review required"), nil when none or on GitLab.
-  public let reviewDecision: String?
   public let hasConflicts: Bool
+
+  public var reviewDecision: String? { item.reviewDecision }
 }
 
 extension CIClient {
@@ -95,7 +103,7 @@ extension CIClient {
       if !search.isEmpty { args += ["--search", search] }
       return try ForgeParse.githubItems(try await run(args))
     case .gitlab:
-      var query = "state=\(filter.gitlab)&per_page=\(Self.forgeListLimit)&order_by=updated_at"
+      var query = "state=\(filter.gitlab)&per_page=\(Self.forgeListLimit)&order_by=updated_at&with_labels_details=true"
       if mine { query += "&scope=created_by_me" }
       if !search.isEmpty { query += "&search=\(ForgeParse.queryEncoded(search))" }
       return try ForgeParse.gitlabItems(try await api("projects/\(encodedProject)/\(gitlabPath(kind))?\(query)"))
@@ -163,6 +171,15 @@ extension CIClient {
     }
   }
 
+  /// The login the CLI acts as, to tell the user's own requests apart.
+  public func viewer() async throws -> String {
+    switch provider {
+    case .github: return String(decoding: try await run(["api", "--hostname", host, "user", "--jq", ".login"]), as: UTF8.self)
+        .trimmingCharacters(in: .whitespacesAndNewlines)
+    case .gitlab: return try ForgeParse.gitlabUsername(try await api("user"))
+    }
+  }
+
   /// Fetches the request's branch and switches the working tree to it.
   public func checkout(_ number: Int) async throws {
     _ = try await run([noun(.pullRequest), "checkout", String(number), repoFlag, repoArg])
@@ -190,7 +207,8 @@ extension CIClient {
 /// JSON from `gh … --json` (camelCase) and the GitLab REST API (snake_case) into forge models.
 enum ForgeParse {
   static func githubListFields(_ kind: ForgeKind) -> String {
-    "number,title,state,author,updatedAt,labels,url" + (kind == .pullRequest ? ",isDraft,headRefName,baseRefName,headRefOid,statusCheckRollup" : "")
+    "number,title,state,author,updatedAt,labels,url"
+      + (kind == .pullRequest ? ",isDraft,headRefName,baseRefName,headRefOid,statusCheckRollup,reviewDecision" : "")
   }
 
   static func queryEncoded(_ s: String) -> String {
@@ -198,7 +216,10 @@ enum ForgeParse {
   }
 
   private struct Login: Decodable { let login: String }
-  private struct Name: Decodable { let name: String }
+  private struct GithubLabel: Decodable {
+    let name: String
+    let color: String?
+  }
 
   private struct GithubItem: Decodable {
     /// A check run (`status` + `conclusion`) or a legacy commit status (`state`), in GraphQL's upper case.
@@ -234,7 +255,7 @@ enum ForgeParse {
     let state: String
     let author: Login?
     let updatedAt: Date?
-    let labels: [Name]?
+    let labels: [GithubLabel]?
     let url: URL?
     let isDraft: Bool?
     let headRefName: String?
@@ -251,8 +272,9 @@ enum ForgeParse {
     var item: ForgeItem {
       ForgeItem(
         number: number, title: title, state: .parse(state), isDraft: isDraft ?? false, author: author?.login ?? "ghost",
-        updatedAt: updatedAt, labels: labels?.map(\.name) ?? [], url: url, branch: headRefName, baseBranch: baseRefName,
-        sha: headRefOid, status: statusCheckRollup?.map(\.ciStatus).max())
+        updatedAt: updatedAt, labels: labels?.map { ForgeLabel(name: $0.name, color: $0.color) } ?? [], url: url,
+        branch: headRefName, baseBranch: baseRefName, sha: headRefOid, status: statusCheckRollup?.map(\.ciStatus).max(),
+        reviewDecision: reviewDecision.flatMap { $0.isEmpty ? nil : ForgeParse.humanized($0) })
     }
   }
 
@@ -274,7 +296,7 @@ enum ForgeParse {
     return ForgeDetail(
       item: g.item, body: g.body ?? "", assignees: g.assignees?.map(\.login) ?? [],
       comments: (comments + reviews).sorted { ($0.createdAt ?? .distantPast) < ($1.createdAt ?? .distantPast) },
-      reviewDecision: g.reviewDecision.flatMap { $0.isEmpty ? nil : humanized($0) }, hasConflicts: g.mergeable == "CONFLICTING")
+      hasConflicts: g.mergeable == "CONFLICTING")
   }
 
   /// CHANGES_REQUESTED → "changes requested".
@@ -284,6 +306,29 @@ enum ForgeParse {
 
   private struct Username: Decodable { let username: String }
 
+  /// A bare name in a single request, `{name, color: "#d73a4a"}` in a list asked `with_labels_details`.
+  private struct GitlabLabel: Decodable {
+    let name: String
+    let color: String?
+
+    init(from decoder: Decoder) throws {
+      if let name = try? decoder.singleValueContainer().decode(String.self) {
+        self.name = name
+        color = nil
+      } else {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        name = try c.decode(String.self, forKey: .name)
+        color = try c.decodeIfPresent(String.self, forKey: .color).map { String($0.drop { $0 == "#" }) }
+      }
+    }
+
+    private enum CodingKeys: String, CodingKey { case name, color }
+  }
+
+  static func gitlabUsername(_ data: Data) throws -> String {
+    try CIParse.decode(Username.self, data).username
+  }
+
   private struct GitlabItem: Decodable {
     let iid: Int
     let title: String
@@ -291,7 +336,7 @@ enum ForgeParse {
     let draft: Bool?
     let author: Username?
     let updatedAt: Date?
-    let labels: [String]?
+    let labels: [GitlabLabel]?
     let webUrl: URL?
     let sourceBranch: String?
     let targetBranch: String?
@@ -303,8 +348,8 @@ enum ForgeParse {
     var item: ForgeItem {
       ForgeItem(
         number: iid, title: title, state: .parse(state), isDraft: draft ?? false, author: author?.username ?? "ghost",
-        updatedAt: updatedAt, labels: labels ?? [], url: webUrl, branch: sourceBranch, baseBranch: targetBranch, sha: sha,
-        status: nil)
+        updatedAt: updatedAt, labels: labels?.map { ForgeLabel(name: $0.name, color: $0.color) } ?? [], url: webUrl,
+        branch: sourceBranch, baseBranch: targetBranch, sha: sha, status: nil, reviewDecision: nil)
     }
   }
 
@@ -328,6 +373,37 @@ enum ForgeParse {
     }
     return ForgeDetail(
       item: g.item, body: g.description ?? "", assignees: g.assignees?.map(\.username) ?? [], comments: comments,
-      reviewDecision: nil, hasConflicts: g.hasConflicts ?? false)
+      hasConflicts: g.hasConflicts ?? false)
+  }
+}
+
+/// Who `gh` / `glab` are signed in as, read from `auth status`.
+public enum ForgeLogin {
+  public struct Login: Hashable, Sendable {
+    public let host: String
+    public let user: String
+  }
+
+  /// Every account the CLI holds, empty when it holds none or isn't installed.
+  public static func logins(_ provider: CIClient.Provider) async -> [Login] {
+    guard let tool = Subprocess.findTool(provider.tool) else { return [] }
+    var env = ProcessInfo.processInfo.environment
+    env["PATH"] = Subprocess.pathVariable
+    env["NO_COLOR"] = "1"
+    guard let result = try? await Subprocess.run(tool, ["auth", "status"], in: FileManager.default.temporaryDirectory, environment: env)
+    else { return [] }
+    return parse(String(decoding: result.stdout + result.stderr, as: UTF8.self))
+  }
+
+  public static func isInstalled(_ provider: CIClient.Provider) -> Bool { Subprocess.findTool(provider.tool) != nil }
+
+  /// gh: "✓ Logged in to github.com account ana (keyring)", glab: "✓ Logged in to gitlab.com as ana (keyring)".
+  static func parse(_ status: String) -> [Login] {
+    status.split(separator: "\n").compactMap { line in
+      guard let range = line.range(of: "Logged in to ") else { return nil }
+      let words = line[range.upperBound...].split(separator: " ")
+      guard words.count >= 3, words[1] == "account" || words[1] == "as" else { return nil }
+      return Login(host: String(words[0]), user: String(words[2]))
+    }
   }
 }

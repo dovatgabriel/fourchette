@@ -3,7 +3,7 @@ import GitKit
 import Observation
 
 enum SidebarItem: Hashable {
-  case localChanges, allCommits, pullRequests, issues
+  case localChanges, allCommits, pullRequests, issues, pipelines
   case ref(sha: String, name: String)  // branch or tag: jump to its commit
   case stash(Stash)
 }
@@ -69,6 +69,7 @@ final class Repository: Identifiable {
   /// Whenever the remote is on GitHub or GitLab and its CLI is installed; nothing loads until their tab is opened.
   private(set) var pullRequests: ForgeModel?
   private(set) var issues: ForgeModel?
+  private(set) var pipelines: PipelinesModel?
   @ObservationIgnored private(set) lazy var review = ReviewModel(repo: self)
 
   var error: String?
@@ -98,6 +99,13 @@ final class Repository: Identifiable {
     repo.reloadHistory()
     await repo.startWatching()
     await repo.startForge()
+    // FOURCHETTE_SIDEBAR=pullRequests|issues|pipelines opens that entry at launch, with FOURCHETTE_SNAPSHOT to check the forge views.
+    switch ProcessInfo.processInfo.environment["FOURCHETTE_SIDEBAR"] {
+    case "pullRequests": repo.sidebar = .pullRequests
+    case "issues": repo.sidebar = .issues
+    case "pipelines": repo.sidebar = .pipelines
+    default: break
+    }
     return repo
   }
 
@@ -189,6 +197,18 @@ final class Repository: Identifiable {
     let report: (String) -> Void = { [weak self] in self?.error = $0 }
     pullRequests = ForgeModel(kind: .pullRequest, client: client, report: report)
     issues = ForgeModel(kind: .issue, client: client, report: report)
+    pipelines = PipelinesModel(client: client, report: report)
+  }
+
+  /// Acts as another account on the same host: the lists, actions and CI all switch to it.
+  func useForgeAccount(_ account: ForgeAccounts.Account?) async {
+    guard let current = pullRequests?.client else { return }
+    ForgeAccounts.choose(account, for: current)
+    await startForge()
+    if ci != nil {
+      await setCIEnabled(false)
+      await setCIEnabled(true)
+    }
   }
 
   /// The model behind the selected Pull Requests or Issues entry.

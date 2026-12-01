@@ -18,7 +18,7 @@ import Testing
       """
     let items = try ForgeParse.githubItems(Data(pulls.utf8))
     #expect(items.map(\.state) == [.open, .merged])
-    #expect(items[0].isDraft && items[0].author == "ana" && items[0].labels == ["bug"] && items[0].baseBranch == "main")
+    #expect(items[0].isDraft && items[0].author == "ana" && items[0].labels == [ForgeLabel(name: "bug", color: "d73a4a")] && items[0].baseBranch == "main")
     #expect(items[1].author == "ghost")
     // The worst check wins; no checks, no badge.
     #expect(items.map(\.status) == [.running, nil])
@@ -55,11 +55,13 @@ import Testing
       [{"iid":9,"title":"Fix y","state":"opened","draft":true,"author":{"username":"ana"},"updated_at":"2026-11-25T21:22:31.601Z",
         "labels":["backend"],"web_url":"https://gitlab.com/g/p/-/merge_requests/9","source_branch":"fix/y","target_branch":"main",
         "sha":"def","description":"Fixes y","assignees":[{"username":"bo"}],"has_conflicts":false},
-       {"iid":4,"title":"Locked","state":"locked","author":{"username":"bo"},"updated_at":null,"labels":[],"web_url":null}]
+       {"iid":4,"title":"Locked","state":"locked","author":{"username":"bo"},"updated_at":null,
+        "labels":[{"name":"ui","color":"#5319e7"}],"web_url":null}]
       """
     let items = try ForgeParse.gitlabItems(Data(merges.utf8))
     #expect(items.map(\.state) == [.open, .closed])
-    #expect(items[0].isDraft && items[0].labels == ["backend"] && items[0].sha == "def" && items[0].status == nil)
+    #expect(items[0].isDraft && items[0].labels.map(\.name) == ["backend"] && items[0].sha == "def" && items[0].status == nil)
+    #expect(items[1].labels == [ForgeLabel(name: "ui", color: "5319e7")])
 
     let issue = #"{"iid":2,"title":"Bug","state":"closed","author":{"username":"ana"},"updated_at":null,"labels":[],"web_url":null,"description":null,"assignees":[]}"#
     let notes = """
@@ -79,5 +81,19 @@ import Testing
     #expect(ForgeFilter.available(for: .issue) == [.open, .closed, .all])
     #expect(ForgeFilter.open.gitlab == "opened" && ForgeFilter.merged.gitlab == "merged")
     #expect(ForgeParse.queryEncoded("a b&c") == "a%20b%26c")
+  }
+
+  @Test func readsEveryLoginFromAuthStatus() {
+    let gh = """
+      github.com
+        ✓ Logged in to github.com account ana (keyring)
+        - Active account: true
+        ✓ Logged in to github.com account bo (keyring)
+        - Active account: false
+      """
+    #expect(ForgeLogin.parse(gh).map(\.user) == ["ana", "bo"])
+    let glab = "gitlab.example.com\n  ✓ Logged in to gitlab.example.com as cy (keyring)\n  ✓ Token found: ****"
+    #expect(ForgeLogin.parse(glab) == [ForgeLogin.Login(host: "gitlab.example.com", user: "cy")])
+    #expect(ForgeLogin.parse("X You are not logged into any GitLab hosts.").isEmpty)
   }
 }

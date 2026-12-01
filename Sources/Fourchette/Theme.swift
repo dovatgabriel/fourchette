@@ -32,6 +32,12 @@ struct Theme {
   let synString = Color.adaptive(dark: 0xCDB98F, light: 0x8A6A1F)
   let synComment = Color.adaptive(dark: 0x8A8A93, light: 0x6A6A73)
 
+  /// Pull request and issue states, solid behind white text (>= 4.5:1 in both modes), as forges show them.
+  let stateOpen = Color.adaptive(dark: 0x238636, light: 0x1F883D)
+  let stateMerged = Color.adaptive(dark: 0x8250DF, light: 0x8250DF)
+  let stateClosed = Color.adaptive(dark: 0xC93C37, light: 0xCF222E)
+  let stateDraft = Color.adaptive(dark: 0x59636E, light: 0x59636E)
+
   /// Desaturated graph lanes. Light variants are darker so thin lines stay >= 3:1.
   let lanes: [Color] = [
     .adaptive(dark: 0x8AA4C8, light: 0x4F6E99), .adaptive(dark: 0x93B48A, light: 0x4F7F45),

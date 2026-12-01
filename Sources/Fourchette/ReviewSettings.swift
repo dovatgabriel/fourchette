@@ -52,6 +52,10 @@ enum ReviewSettings {
   /// A Terminal window running the CLI's sign-in, through a throwaway .command file: no Automation permission needed.
   static func openSignIn(for provider: ReviewProvider) throws {
     guard let command = provider.cli?.signIn else { return }
+    try openInTerminal(command)
+  }
+
+  static func openInTerminal(_ command: String) throws {
     let script = FileManager.default.temporaryDirectory.appendingPathComponent("fourchette-sign-in-\(UUID().uuidString).command")
     try "#!/bin/zsh -l\n\(command)\n".write(to: script, atomically: true, encoding: .utf8)
     try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: script.path)
@@ -71,7 +75,7 @@ enum ReviewSetupError: Error, LocalizedError {
   }
 }
 
-/// API keys as generic passwords in the login Keychain, one per provider.
+/// API keys and forge tokens as generic passwords in the login Keychain, one per provider or account.
 enum Keychain {
   static let service = "ch.gabrieldovat.fourchette.review"
 
