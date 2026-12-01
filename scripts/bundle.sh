@@ -1,7 +1,7 @@
 #!/bin/sh
 # Builds a release Fourchette.app in ./build.
 # Signs with the first "Developer ID Application" identity in the keychain (hardened runtime, ready for
-# notarization), or SIGN_IDENTITY if set; falls back to an ad-hoc signature for local use.
+# notarization), or SIGN_IDENTITY if set; else an "Apple Development" one; ad-hoc as a last resort.
 set -eu
 version="${VERSION:-0.1.0}"
 here="$(cd "$(dirname "$0")/.." && pwd)"
@@ -31,7 +31,11 @@ cat > "$app/Contents/Info.plist" <<PLIST
   <key>NSHighResolutionCapable</key><true/>
 </dict></plist>
 PLIST
-identity="${SIGN_IDENTITY:-$(security find-identity -v -p codesigning | sed -n 's/.*"\(Developer ID Application:[^"]*\)".*/\1/p' | head -1)}"
+identities="$(security find-identity -v -p codesigning)"
+# Developer ID to ship; otherwise an Apple Development identity, so local builds keep one signature from build to
+# build and the Keychain's "Always Allow" sticks (an ad-hoc signature changes every build and asks again).
+identity="${SIGN_IDENTITY:-$(printf '%s\n' "$identities" | sed -n 's/.*"\(Developer ID Application:[^"]*\)".*/\1/p' | head -1)}"
+identity="${identity:-$(printf '%s\n' "$identities" | sed -n 's/.*"\(Apple Development:[^"]*\)".*/\1/p' | head -1)}"
 if [ -n "$identity" ]; then
   codesign --force --deep --options runtime --timestamp --sign "$identity" "$app"
   echo "signed with $identity"

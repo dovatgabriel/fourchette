@@ -46,7 +46,7 @@ Short log of choices that are not obvious from the code.
 - A missing CLI is installed from Settings with `brew install --cask claude-code|codex` (plain binaries, no password); sign-in opens Terminal through a throwaway `.command` file, so no Automation permission is needed. The status is checked again whenever the app becomes active.
 - HTTP providers get one request in their structured-output mode (`output_config.format`, `response_format: json_schema`, `responseJsonSchema`) with the same schema, and no file tools.
 - Anthropic API requests set `effort: high` and opt into `fallbacks: "default"` (beta `server-side-fallback-2026-07-01`) except on Haiku, which has no server-side fallback.
-- API keys live in the login Keychain (generic password per provider, accessible when unlocked), never in UserDefaults. A local model's context length is set in the server (LM Studio when loading, Ollama's model settings); 32k or more fits a typical branch.
+- API keys live in the login Keychain (generic password per provider, accessible when unlocked), never in UserDefaults. Checks that run on their own (which providers are ready, the Settings field) only look for the key's presence, which never asks for the Keychain password; the key itself is read when a review runs. A local model's context length is set in the server (LM Studio when loading, Ollama's model settings); 32k or more fits a typical branch.
 - Vendor marks are Simple Icons SVGs (CC0) rendered by `NSImage` as template images; Local uses a system symbol.
 
 ## Pull requests & issues
@@ -108,7 +108,7 @@ Short log of choices that are not obvious from the code.
 - Layout under pressure: the detail pane takes at most 55% of the space; secondary columns step aside (author name < 720 pt, avatar < 560 pt, date < 440 pt); the sidebar auto-hides below 900 pt.
 - Diffs: one file at a time (the selected one), files over 400 lines start folded. Syntax tinting covers keywords, strings and comments only. Split view gives each side exactly half the pane (long lines clip within their side), and row ids carry their hunk: offsets alone repeat across hunks and the lazy stack then drops a row.
 - App icon: `Assets/AppIcon.svg` → `scripts/make-icon.sh` → `AppIcon.icns`, set at runtime too so `swift run` shows it in the Dock.
-- `scripts/bundle.sh` builds `build/Fourchette.app`, ad-hoc signed. The SwiftPM resource bundle lives in `Contents/Resources` (`AppResources.bundle` looks there first) because codesign rejects extra files at the .app root.
+- `scripts/bundle.sh` builds `build/Fourchette.app`, signed with a Developer ID, else an Apple Development identity (one signature from build to build, so the Keychain's Always Allow sticks), else ad hoc. The SwiftPM resource bundle lives in `Contents/Resources` (`AppResources.bundle` looks there first) because codesign rejects extra files at the .app root.
 - Bundle id `ch.gabrieldovat.fourchette` (personal project).
 - `scripts/make-dmg.sh` wraps the app in `build/Fourchette.dmg` with an Applications shortcut (`hdiutil`, no third-party tool). With a Developer ID Application certificate it signs with hardened runtime, then notarizes (`notarytool`, keychain profile `fourchette`) and staples, so the DMG opens on any Mac without warnings.
 - `scripts/release.sh <version>` tags, pushes and creates a GitHub release with that DMG. The asset keeps a stable name so the README links to `releases/latest/download/Fourchette.dmg`.

@@ -74,6 +74,8 @@ private struct ReviewSettingsSection: View {
     @State private var localModels: [String] = []
     @State private var localError: String?
     @State private var keyError: String?
+    /// A key is in the Keychain. It isn't read into the field: that would ask for the Keychain password.
+    @State private var keySaved = false
 
     var body: some View {
         Section("Code Review") {
@@ -102,8 +104,16 @@ private struct ReviewSettingsSection: View {
             .disabled(choices.isEmpty)
             .onChange(of: model) { saveModel() }
             if provider.needsKey {
-                SecureField("API key", text: $key, prompt: Text("Paste your \(provider.vendor.displayName) key"))
-                    .onChange(of: key) { saveKey() }
+                HStack {
+                    SecureField("API key", text: $key, prompt: Text(keySaved ? "Saved in the Keychain · paste a new key to replace it" : "Paste your \(provider.vendor.displayName) key"))
+                        .onChange(of: key) { if !key.isEmpty { saveKey() } }
+                    if keySaved {
+                        Button("Remove") {
+                            key = ""
+                            saveKey()
+                        }
+                    }
+                }
                 if let keyError { Text(keyError).font(.callout).foregroundStyle(.red) }
             }
             if provider.isLocal {
@@ -133,7 +143,8 @@ private struct ReviewSettingsSection: View {
 
     private func load() async {
         model = ReviewSettings.model(for: provider)
-        key = provider.needsKey ? Keychain.read(provider.rawValue) ?? "" : ""
+        key = ""
+        keySaved = provider.needsKey && Keychain.contains(provider.rawValue)
         address = UserDefaults.standard.string(forKey: ReviewSettings.baseURLKey(provider)) ?? ""
         keyError = nil
         localModels = []
@@ -164,6 +175,7 @@ private struct ReviewSettingsSection: View {
     private func saveKey() {
         do {
             try Keychain.save(key.trimmingCharacters(in: .whitespacesAndNewlines), for: provider.rawValue)
+            keySaved = !key.isEmpty
             keyError = nil
             ReviewCatalog.shared.refresh()
         } catch {
