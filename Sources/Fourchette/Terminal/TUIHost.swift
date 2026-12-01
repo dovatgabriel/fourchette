@@ -48,6 +48,7 @@ final class TUIHost {
       running = host
       host.start()
       if let repository { host.add(repository) } else { host.showPicker() }
+      if let frame = ProcessInfo.processInfo.environment["FOURCHETTE_TUI_FRAME"] { host.snapshot(frame) }
     }
     // Not dispatchMain(): it drains the main queue from a worker thread, which the main actor refuses. A run loop
     // with nothing attached returns at once without draining the main queue, hence the idle timer.
@@ -190,6 +191,27 @@ final class TUIHost {
       }
     }
     tab.handle(key)
+  }
+
+  /// FOURCHETTE_TUI_FRAME=WxH:keys:path draws at that size, types the keys (one per character, "~" for tab, "^" for
+  /// enter), then writes the screen's text to path and quits. For checking layouts and showing them without a window.
+  private func snapshot(_ spec: String) {
+    let parts = spec.split(separator: ":", maxSplits: 2).map(String.init)
+    let dims = parts.first?.split(separator: "x").compactMap { Int($0) } ?? []
+    guard parts.count == 3, dims.count == 2 else { return }
+    term.fixedSize = (dims[0], dims[1])
+    Task {
+      try? await Task.sleep(for: .seconds(4))
+      for ch in parts[1] {
+        handle(ch == "~" ? .tab : ch == "^" ? .enter : .char(ch))
+        try? await Task.sleep(for: .seconds(1.5))
+      }
+      var c = Canvas(width: dims[0], height: dims[1])
+      if let p = picker { drawPicker(&c, Rect(x: 0, y: multi ? 1 : 0, width: dims[0], height: dims[1] - (multi ? 1 : 0)), p) } else { tab?.draw(&c, area: Rect(x: 0, y: multi ? 1 : 0, width: dims[0], height: dims[1] - (multi ? 1 : 0))) }
+      if multi { drawTabs(&c, width: dims[0]) }
+      do { try c.text.write(toFile: parts[2], atomically: true, encoding: .utf8) } catch { tab?.repo.error = error.localizedDescription }
+      quit()
+    }
   }
 
   // MARK: drawing

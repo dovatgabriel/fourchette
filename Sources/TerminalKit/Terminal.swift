@@ -7,6 +7,8 @@ import Foundation
 @MainActor
 public final class Terminal {
   public private(set) var size: (width: Int, height: Int) = (80, 24)
+  /// Set for a snapshot: the size to draw at instead of the window's.
+  public var fixedSize: (width: Int, height: Int)?
   public var onKeys: (([Key]) -> Void)?
   public var onResize: (() -> Void)?
 
@@ -92,6 +94,10 @@ public final class Terminal {
   }
 
   private func readSize() {
+    if let fixedSize {
+      size = fixedSize
+      return
+    }
     var ws = winsize()
     if ioctl(STDOUT_FILENO, TIOCGWINSZ, &ws) == 0, ws.ws_col > 0, ws.ws_row > 0 { size = (Int(ws.ws_col), Int(ws.ws_row)) }
   }

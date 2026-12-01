@@ -72,6 +72,12 @@ public struct Canvas: Equatable, Sendable {
 
   public subscript(x: Int, y: Int) -> Cell { cells[y * width + x] }
 
+  /// The characters only, one line per row: for snapshots and tests.
+  public var text: String {
+    (0..<height).map { y in String((0..<width).compactMap { x in self[x, y].continuation ? nil : self[x, y].char }) }
+      .joined(separator: "\n")
+  }
+
   public mutating func fill(_ rect: Rect, style: Style) {
     for y in max(0, rect.y)..<min(height, rect.maxY) {
       for x in max(0, rect.x)..<min(width, rect.maxX) { cells[y * width + x] = Cell(char: " ", style: style, continuation: false) }
