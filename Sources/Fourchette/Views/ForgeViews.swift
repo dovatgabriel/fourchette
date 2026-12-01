@@ -59,7 +59,7 @@ struct ForgeListView: View {
                 .padding(.bottom, theme.s4)
             }
         }
-        .task { model.loadIfNeeded() }
+        .task(id: ObjectIdentifier(model)) { model.loadIfNeeded() }
         .sheet(isPresented: $creating) { NewIssueSheet(model: model) }
     }
 

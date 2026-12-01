@@ -57,7 +57,7 @@ struct PipelineListView: View {
             }
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
-        .task { await model.stayLive() }
+        .task(id: ObjectIdentifier(model)) { await model.stayLive() }
     }
 
     private func pill(_ title: String, symbol: String, on: Bool, action: @escaping () -> Void) -> some View {

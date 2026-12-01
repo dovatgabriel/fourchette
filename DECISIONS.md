@@ -101,7 +101,7 @@ Short log of choices that are not obvious from the code.
 - Bundle id `ch.gabrieldovat.fourchette` (personal project).
 - `scripts/make-dmg.sh` wraps the app in `build/Fourchette.dmg` with an Applications shortcut (`hdiutil`, no third-party tool). With a Developer ID Application certificate it signs with hardened runtime, then notarizes (`notarytool`, keychain profile `fourchette`) and staples, so the DMG opens on any Mac without warnings.
 - `scripts/release.sh <version>` tags, pushes and creates a GitHub release with that DMG. The asset keeps a stable name so the README links to `releases/latest/download/Fourchette.dmg`.
-- Debug aids: `FOURCHETTE_SNAPSHOT=<png>` (+ `FOURCHETTE_SNAPSHOT_SIZE=WxH`) renders the window to a PNG; `FOURCHETTE_TIMING=1` logs history load times. `scripts/make-big-repo.py` builds a 50k-commit repo.
+- Debug aids: `FOURCHETTE_SNAPSHOT=<png>` (+ `FOURCHETTE_SNAPSHOT_SIZE=WxH`) renders the window to a PNG; `FOURCHETTE_SIDEBAR=pullRequests|issues|pipelines` opens that entry at launch; `FOURCHETTE_TIMING=1` logs history load times. `scripts/make-big-repo.py` builds a 50k-commit repo.
 - Selected commit row: neutral white/black lift (8% / 7%) instead of an accent tint, so lane colors stay readable; the accent tint is kept for the HEAD badge. Dark tertiary text raised to `#8F8F98` to stay AA on the selected row.
 - Detail pane: cross-fades (200 ms, ease-out, 4 pt rise) and keeps the previous commit on screen until the next one has loaded, so there is no blank flash. Toggle with ⌘B, the top-bar icon or its own ×.
 - Open the current commit in its own window with **⇧⌘M** (not ⌘M, which is the system-wide Minimize). The window loads independently and can walk parents.
