@@ -69,9 +69,45 @@ final class PipelinesPane: Pane {
     switch k {
     case .char("f"): model.failedOnly.toggle()
     case .char("R"): model.reload()
+    case .char("N"): startRelease()
     default: return runKey(k)
     }
     return true
+  }
+
+  /// Asks for the version (and the workflow's inputs), then runs the release workflow or creates the release.
+  private func startRelease() {
+    ui.show("Looking for a release workflow…")
+    Task {
+      let draft: ReleaseDraft
+      do {
+        draft = try await repo.prepareRelease()
+      } catch {
+        repo.error = error.localizedDescription
+        return
+      }
+      let how: String
+      var extra: [String] = []
+      switch draft.plan {
+      case .workflow(let w):
+        how = "Run \(w.name) (\(w.file))"
+        extra = w.inputs.filter { !$0.isVersion }.map(\.name)
+      case .direct:
+        how = "Create the release and its tag"
+      }
+      let latest = draft.latest.map { " · latest \($0.tag)" } ?? ""
+      let fields: [Prompt.Field] =
+        [.init(label: "Version\(latest)", value: draft.version), .init(label: "Branch", value: draft.ref)]
+        + extra.map { .init(label: $0, value: draft.inputs[$0] ?? "") }
+      repo.prompt = Prompt(title: "New Release · \(how)", fields: fields, confirm: "Release") { [weak self] values in
+        guard let self else { return }
+        var d = draft
+        d.version = values[0]
+        d.ref = values[1].isEmpty ? draft.ref : values[1]
+        for (i, name) in extra.enumerated() { d.inputs[name] = values[i + 2] }
+        if await self.repo.release(d) { self.ui.show("Release \(d.tag ?? "") started") }
+      }
+    }
   }
 
   private func runKey(_ k: Key) -> Bool {
@@ -181,6 +217,6 @@ final class PipelinesPane: Pane {
   }
 
   func hints(detail: Bool) -> [(key: String, label: String)] {
-    detail ? [("j/k", "job"), ("⏎", "log"), ("r", "retry"), ("x", "cancel"), ("b", "browser")] : [("f", "failed only"), ("r", "retry"), ("x", "cancel"), ("b", "browser")]
+    detail ? [("j/k", "job"), ("⏎", "log"), ("r", "retry"), ("x", "cancel"), ("b", "browser")] : [("N", "new release"), ("f", "failed only"), ("r", "retry"), ("x", "cancel"), ("b", "browser")]
   }
 }

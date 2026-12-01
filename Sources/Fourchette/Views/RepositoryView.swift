@@ -44,7 +44,7 @@ struct RepositoryView: View {
                 case .pipelines:
                     if let pipelines = repo.pipelines {
                         HStack(spacing: 0) {
-                            PipelineListView(model: pipelines)
+                            PipelineListView(repo: repo, model: pipelines)
                                 .frame(minWidth: 240, maxWidth: .infinity)
                                 .background(theme.surface)
                             ResizeHandle(width: $detailWidth, range: 320...900)

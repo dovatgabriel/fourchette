@@ -68,6 +68,12 @@ Short log of choices that are not obvious from the code.
 - The 50 latest pipelines (GitHub: workflow runs). Jobs load per row as it comes on screen, for its stage graph, then stay cached; only running ones are read again. The list refreshes every 10 s while the tab is open and something runs.
 - The detail has GitLab's tabs: the pipeline graph (one column per stage, GitHub jobs in a single column), all jobs, failed jobs. A click on a finished job opens its log; retry and cancel act on the pipeline (GitHub: `gh run rerun --failed`, `gh run cancel`).
 
+## Releases
+- The Release button (CI/CD tab; `N` in the terminal) starts the repository's own release workflow when it has one: an active GitHub Actions workflow named or filed as release (preferred) or deploy, whose `on:` includes `workflow_dispatch`. It runs with `gh workflow run <file> --ref <branch> -f …`, like Run workflow on GitHub; the version goes into an input called version or tag, the other inputs are asked with their defaults and choices.
+- Without such a workflow (and always on GitLab), the release and its tag are created directly: `gh release create --generate-notes` on GitHub, `glab release create --ref` with the commit subjects since the last version on GitLab. Whatever the repository runs on new tags starts from there.
+- The workflow's `on:` is read with a small indentation reader, not a YAML parser: it covers the usual forms (`on: workflow_dispatch`, a list, a map with inputs). The file is read from the branch being released.
+- The version is suggested as the next patch after the highest MAJOR.MINOR.PATCH tag, with Patch / Minor / Major buttons; the tag keeps the latest one's `v` (or not). It refuses anything that isn't MAJOR.MINOR.PATCH and a tag that already exists on the forge. The branch is origin's default branch unless changed.
+
 ## Accounts
 - Settings shows the default `gh` / `glab` logins (`auth status`) and signs them in through Terminal, with the same `.command` file as the review CLIs.
 - Any number of extra accounts, on any host. `gh` and `glab` keep one login per host, so each extra account gets its own CLI configuration directory (`GH_CONFIG_DIR` / `GLAB_CONFIG_DIR` under Application Support), signed in with the CLI's browser flow in Terminal. The token is stored in plaintext in that directory (mode 700): the macOS keyring entry is per host and would overwrite the default login. SSH is chosen as git protocol so the login doesn't install itself as git's credential helper.
