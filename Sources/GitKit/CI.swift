@@ -117,8 +117,10 @@ public actor CIClient {
 
   /// A client for the repository behind `remoteURL`, or nil when its host isn't recognised or the CLI isn't installed.
   /// shortcut: providers are recognised by "github" / "gitlab" in the host name; a self-hosted GitLab on another domain needs a setting.
-  public static func detect(remoteURL: String, root: URL) -> CIClient? {
-    guard let (host, project) = parseRemote(remoteURL) else { return nil }
+  public static func detect(remoteURL: String, root: URL) async -> CIClient? {
+    guard let (name, project) = parseRemote(remoteURL) else { return nil }
+    let isSSH = !(remoteURL.hasPrefix("https://") || remoteURL.hasPrefix("http://"))
+    let host = isSSH ? await sshHostname(of: name) : name
     let provider: Provider
     if host.contains("github") {
       provider = .github
@@ -129,6 +131,24 @@ public actor CIClient {
     }
     guard let tool = Subprocess.findTool(provider.tool) else { return nil }
     return CIClient(provider: provider, toolPath: tool, host: host, project: project, root: root)
+  }
+
+  /// The real host behind an SSH alias (`Host gitlab-work` → `HostName gitlab.com` in ~/.ssh/config), as `ssh -G`
+  /// resolves it; the name itself when ssh has no alias for it or can't be run.
+  static func sshHostname(of name: String) async -> String {
+    var env = ProcessInfo.processInfo.environment
+    env["PATH"] = Subprocess.pathVariable
+    do {
+      let result = try await Subprocess.run("/usr/bin/ssh", ["-G", name], in: FileManager.default.temporaryDirectory, environment: env)
+      return sshHostname(fromConfig: String(decoding: result.stdout, as: UTF8.self)) ?? name
+    } catch {
+      return name
+    }
+  }
+
+  /// The `hostname` line of `ssh -G` output.
+  static func sshHostname(fromConfig output: String) -> String? {
+    output.split(separator: "\n").first { $0.hasPrefix("hostname ") }.map { String($0.dropFirst("hostname ".count)).lowercased() }
   }
 
   /// Host and project path from an SSH (`git@host:a/b.git`, `ssh://git@host:22/a/b`) or HTTPS remote URL.

@@ -24,7 +24,7 @@ Short log of choices that are not obvious from the code.
 
 ## CI
 - Off by default, enabled in Settings: it spawns `gh` / `glab` in the background and spends the user's API quota. Toggling applies to every open tab.
-- Pipelines go through the `gh` / `glab` CLIs (`gh api …/check-runs`, `gh pr list`, `glab api projects/:id/pipelines…`): their login is reused. GitHub vs GitLab is decided by "github" / "gitlab" in the `origin` host.
+- Pipelines go through the `gh` / `glab` CLIs (`gh api …/check-runs`, `gh pr list`, `glab api projects/:id/pipelines…`): their login is reused. GitHub vs GitLab is decided by "github" / "gitlab" in the `origin` host. An SSH remote's host goes through `ssh -G` first, so an alias from `~/.ssh/config` (`git@gitlab-work:…`, often used for a second account's key) resolves to the real host.
 - The CLIs are looked up in `PATH` plus `/opt/homebrew/bin` and `/usr/local/bin`, since an app launched from Finder gets a minimal `PATH`.
 - GitHub status rolls up check runs and workflow runs: a job that `needs` another only becomes a check run once queued, while its workflow run stays in progress in between.
 - Badges cost one call: the 100 latest workflow runs (GitHub) or pipelines (GitLab), plus the check rollup that `gh pr list` returns per PR. Jobs are loaded only for the commit open in the detail pane, which shows a Checks section only when that commit had CI.
