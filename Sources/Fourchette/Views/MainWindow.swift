@@ -58,6 +58,16 @@ private struct TopBar: View {
                 IconButton(symbol: "plus", label: "Open Repository") { model.showOpenPanel() }
             }
             Spacer(minLength: 0)
+            if let update = model.update {
+                Button { NSWorkspace.shared.open(update.download ?? update.page) } label: {
+                    Label("Update \(update.version)", systemImage: "arrow.down.circle.fill")
+                        .font(theme.small).foregroundStyle(theme.accent)
+                        .padding(.horizontal, theme.s2).frame(height: 24)
+                        .background(theme.accentTint, in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .help("Fourchette \(update.version) is out: download the DMG, then drag the app into Applications")
+            }
             if let repo = model.current {
                 BranchIndicator(status: repo.status)
                 IconButton(symbol: "sidebar.right", label: detailVisible ? "Hide Commit Detail (⌘B)" : "Show Commit Detail (⌘B)") {

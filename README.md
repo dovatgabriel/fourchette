@@ -39,6 +39,7 @@
 - **Releases**: one button publishes a new version. It runs the repository's release workflow when it has one, or creates the release and its tag directly.
 - **Several accounts**: connect any number of GitHub or GitLab accounts, even on the same host, through the browser login. Each repository uses the first account that can see it, or the one you pick.
 - **AI code review**: reviews the current branch against a base (committed and uncommitted changes), shows each comment under its line in the diff, and applies suggested fixes in one click before committing them. Pick the provider in Settings: Anthropic or OpenAI with your account login (through the `claude` or `codex` CLI, which Fourchette offers to install) or an API key, Google with an API key, or a local model (LM Studio, Ollama or any OpenAI-compatible server). Keys stay in the Keychain.
+- **Update notice**: when a newer release is out, the top bar offers it; a click downloads the DMG.
 - **File history and blame**, following renames, from any file's context menu.
 - **Search** commits by message, author or hash.
 - **Tabs** for several repositories, recent repositories, drag a folder onto the window to open it.

@@ -1,19 +1,42 @@
 # Releasing Fourchette
 
 How to ship a new version: a notarized `Fourchette.dmg` attached to a GitHub release, which the README's
-**Download** link (`releases/latest/download/Fourchette.dmg`) always points to.
+**Download** link (`releases/latest/download/Fourchette.dmg`) always points to. The app checks that release at
+launch and shows **Update x.y.z** in its top bar when it's newer than itself.
+
+The **Release** workflow (`.github/workflows/release.yml`) builds it on GitHub's macOS runners: test, universal
+build, Developer ID signature, notarization, staple, then the GitHub release with notes generated from the commits.
 
 ## TL;DR
 
 ```sh
 git switch main && git pull
-swift test
-scripts/release.sh 0.2.0
+scripts/release.sh 0.2.0      # tags HEAD as v0.2.0 and pushes it; the workflow does the rest
+gh run watch                  # optional: follow the build
 ```
+
+Or from GitHub: **Actions → Release → Run workflow**, pick `main`, type `0.2.0`. The workflow tags the commit itself.
 
 Then download the DMG from the README link and open it once to check.
 
-## One-time setup (already done on Gabriel's Mac)
+## One-time setup: repository secrets
+
+The workflow refuses to publish an unsigned DMG, so these four secrets must exist
+(**Settings → Secrets and variables → Actions**, or `gh secret set NAME`):
+
+| Secret | What |
+| --- | --- |
+| `DEVELOPER_ID_P12_BASE64` | The Developer ID Application certificate with its private key, exported as .p12, then `base64 -i id.p12 \| pbcopy` |
+| `DEVELOPER_ID_P12_PASSWORD` | The password chosen when exporting the .p12 |
+| `NOTARY_APPLE_ID` | The Apple ID email of the developer account |
+| `NOTARY_APP_PASSWORD` | An app-specific password from account.apple.com → Sign-In and Security |
+
+Export the .p12 from Keychain Access (My Certificates → the Developer ID identity → Export), or with
+`security export -k login.keychain-db -t identities -f pkcs12 -o id.p12`. Delete the file once the secret is set.
+
+## One-time setup for local builds (already done on Gabriel's Mac)
+
+Only needed to build a notarized DMG on a Mac, when GitHub is down or to debug the workflow.
 
 | What | Check | How to set it up |
 | --- | --- | --- |
@@ -57,9 +80,10 @@ scripts/bundle.sh && open build/Fourchette.app
 scripts/release.sh 0.2.0
 ```
 
-What it does, in order (`scripts/release.sh` → `make-dmg.sh` → `bundle.sh`):
+The script checks the version format and that the working tree is clean, then tags `v0.2.0` and pushes it.
+The **Release** workflow then, in order (`make-dmg.sh` → `bundle.sh`):
 
-1. Checks the working tree is clean.
+1. Runs the tests.
 2. Builds a release **universal binary** (Apple silicon + Intel).
 3. Assembles `build/Fourchette.app` (Info.plist with the version, icon, Cascadia Code).
 4. Signs the app with the Developer ID certificate and the **hardened runtime**.
@@ -67,8 +91,10 @@ What it does, in order (`scripts/release.sh` → `make-dmg.sh` → `bundle.sh`):
 6. Sends the DMG to Apple's **notary service** and waits. Usually 2–10 minutes, sometimes longer.
 7. **Staples** the notarization ticket to the DMG, so it opens even offline.
 8. Verifies the staple; stops here if the DMG wouldn't pass Gatekeeper.
-9. Creates the annotated tag `v0.2.0` and pushes `main` and the tag to GitHub.
-10. Creates the GitHub release `Fourchette 0.2.0` with `Fourchette.dmg` attached and notes generated from the commits.
+9. Creates the GitHub release `Fourchette 0.2.0` with `Fourchette.dmg` attached and notes generated from the commits.
+
+If the workflow fails, nothing is published: fix it, delete the tag (`git push origin --delete v0.2.0 && git tag -d v0.2.0`)
+and release again.
 
 From that moment the README's **Download** link serves the new DMG.
 
@@ -92,7 +118,8 @@ From that moment the README's **Download** link serves the new DMG.
 
 ### Notarization is `Invalid`
 
-The script stops before tagging, so nothing has been published. Get Apple's report:
+The workflow stops before publishing; its log shows the submission id. Get Apple's report from a Mac with the
+local setup:
 
 ```sh
 xcrun notarytool history --keychain-profile fourchette        # find the submission id
@@ -100,7 +127,7 @@ xcrun notarytool log <submission-id> --keychain-profile fourchette
 ```
 
 Common causes: a binary without the hardened runtime or without a secure timestamp (both set by
-`bundle.sh`), or an unsigned nested binary. Fix it, commit, run `scripts/release.sh` again with the same version.
+`bundle.sh`), or an unsigned nested binary. Fix it, commit, delete the tag and release the same version again.
 
 ### Notarization takes forever
 
@@ -198,7 +225,7 @@ working after it expires. You only need a new certificate to ship new versions.
    ```
 
 4. If several Developer ID identities are valid at once, pick one explicitly:
-   `SIGN_IDENTITY="Developer ID Application: Gabriel Dovat (3QRRJY4K9G)" scripts/release.sh 0.3.0`.
+   `SIGN_IDENTITY="Developer ID Application: Gabriel Dovat (3QRRJY4K9G)" VERSION=0.3.0 scripts/make-dmg.sh`. On GitHub, re-export the new identity and update the `DEVELOPER_ID_P12_*` secrets.
 
 ## Building without releasing
 
@@ -206,4 +233,4 @@ working after it expires. You only need a new certificate to ship new versions.
 | --- | --- |
 | `scripts/bundle.sh` | `build/Fourchette.app`, signed (Developer ID if available, else ad-hoc) |
 | `VERSION=0.2.0 scripts/make-dmg.sh` | `build/Fourchette.dmg`, signed, notarized and stapled when credentials exist. Nothing is published. |
-| `scripts/release.sh 0.2.0` | All of the above, plus tag, push and GitHub release |
+| `scripts/release.sh 0.2.0` | Tag and push; the Release workflow builds and publishes |

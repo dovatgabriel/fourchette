@@ -6,6 +6,8 @@ set -eu
 here="$(cd "$(dirname "$0")/.." && pwd)"
 version="${VERSION:-0.1.0}"
 profile="${NOTARY_PROFILE:-fourchette}"
+# CI keeps the notary profile in its own keychain; locally it's the login keychain.
+keychain="${NOTARY_KEYCHAIN:+--keychain $NOTARY_KEYCHAIN}"
 VERSION="$version" "$here/scripts/bundle.sh"
 
 staging="$(mktemp -d)"
@@ -23,8 +25,8 @@ if [ -z "$identity" ]; then
   exit 0
 fi
 codesign --force --timestamp --sign "$identity" "$dmg"
-if xcrun notarytool history --keychain-profile "$profile" >/dev/null 2>&1; then
-  xcrun notarytool submit "$dmg" --keychain-profile "$profile" --wait
+if xcrun notarytool history --keychain-profile "$profile" $keychain >/dev/null 2>&1; then
+  xcrun notarytool submit "$dmg" --keychain-profile "$profile" $keychain --wait
   xcrun stapler staple "$dmg"
   spctl --assess --type open --context context:primary-signature -v "$dmg"
   echo "built $dmg (signed, notarized, stapled)"

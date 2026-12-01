@@ -546,7 +546,7 @@ private struct AboutSection: View {
         let type: String
     }
 
-    static let repository = "dovatgabriel/fourchette"
+    static let repository = AppModel.repository
     static let developer = (name: "Gabriel Dovat", login: "dovatgabriel")
     static let iconSize: CGFloat = 40
 
