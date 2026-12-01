@@ -63,7 +63,8 @@ final class CIMonitor {
           || changeRequests.contains { $0.status?.isActive == true }
           || focus.flatMap { pipelines[$0]?.status.isActive } == true
         let interval = busy ? Self.activeInterval : Self.idleInterval
-        if NSApp.isActive, lastLoad.map({ ContinuousClock.now - $0 >= interval }) ?? true {
+        // No NSApp in the terminal version: there the screen is always in front.
+        if NSApp?.isActive ?? true, lastLoad.map({ ContinuousClock.now - $0 >= interval }) ?? true {
           await load()
           lastLoad = .now
         }

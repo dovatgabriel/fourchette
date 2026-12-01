@@ -1,7 +1,6 @@
 import AppKit
 import SwiftUI
 
-@main
 struct FourchetteApp: App {
   @NSApplicationDelegateAdaptor private var delegate: AppDelegate
   @State private var model = AppModel()
