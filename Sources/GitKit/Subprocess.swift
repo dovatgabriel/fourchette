@@ -33,12 +33,20 @@ enum Subprocess {
         process.standardError = err
         let stdin = input.map { _ in Pipe() }
         process.standardInput = stdin ?? FileHandle.nullDevice
+        // A cancel that lands before run() would find nothing to terminate: the launch checks it under the same lock.
+        let lock = NSLock()
+        nonisolated(unsafe) var cancelled = false
 
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { cont in
                 // Drain both pipes off-thread before waiting, otherwise large outputs fill the pipe buffer and deadlock.
                 DispatchQueue.global(qos: .userInitiated).async {
-                    do { try process.run() } catch { cont.resume(throwing: LaunchFailed()); return }
+                    do {
+                        try lock.withLock {
+                            try process.run()
+                            if cancelled { process.terminate() }
+                        }
+                    } catch { cont.resume(throwing: LaunchFailed()); return }
                     if let stdin, let input {
                         DispatchQueue.global().async {
                             try? stdin.fileHandleForWriting.write(contentsOf: input)  // a failed write surfaces as the tool's own error
@@ -56,7 +64,10 @@ enum Subprocess {
                 }
             }
         } onCancel: {
-            if process.isRunning { process.terminate() }
+            lock.withLock {
+                cancelled = true
+                if process.isRunning { process.terminate() }
+            }
         }
     }
 }
