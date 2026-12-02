@@ -13,6 +13,7 @@ build, Developer ID signature, notarization, staple, then the GitHub release wit
 git switch main && git pull
 scripts/release.sh 0.2.0      # tags HEAD as v0.2.0 and pushes it; the workflow does the rest
 gh run watch                  # optional: follow the build
+scripts/bump-cask.sh 0.2.0    # once the release is published: PR pointing the Homebrew cask at it
 ```
 
 Or from GitHub: **Actions → Release → Run workflow**, pick `main`, type `0.2.0`. The workflow tags the commit itself.
@@ -106,7 +107,19 @@ and release again.
 
 From that moment the README's **Download** link serves the new DMG.
 
-### 4. Check it like a user would
+### 4. Update the Homebrew cask
+
+`Casks/fourchette.rb` (this repository is its own tap) names the version and the DMG's sha256, so Homebrew users
+only see the release once it points at it. When the release is published:
+
+```sh
+scripts/bump-cask.sh 0.2.0
+```
+
+It downloads the DMG, computes its sha256, and opens a pull request on a `chore/cask-0.2.0` branch. Merge it and
+`brew upgrade` picks the new version up.
+
+### 5. Check it like a user would
 
 1. Open the README on GitHub and click **Download for macOS**.
 2. Open the DMG, drag Fourchette onto Applications, launch it. No Gatekeeper warning should appear.
@@ -242,3 +255,4 @@ working after it expires. You only need a new certificate to ship new versions.
 | `scripts/bundle.sh` | `build/Fourchette.app`, signed (Developer ID if available, else ad-hoc) |
 | `VERSION=0.2.0 scripts/make-dmg.sh` | `build/Fourchette.dmg`, signed, notarized and stapled when credentials exist. Nothing is published. |
 | `scripts/release.sh 0.2.0` | Tag and push; the Release workflow builds and publishes |
+| `scripts/bump-cask.sh 0.2.0` | Pull request pointing the Homebrew cask at the published 0.2.0 |
