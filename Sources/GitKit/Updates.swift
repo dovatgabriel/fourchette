@@ -11,6 +11,7 @@ public struct AppRelease: Equatable, Sendable {
 
 public enum Updates {
   public static let dmgName = "Fourchette.dmg"
+  public static let caskName = "fourchette"
 
   /// Public API, no token: one call per launch is far below the anonymous rate limit.
   public static func latest(repository: String) async throws -> AppRelease {
@@ -19,6 +20,19 @@ public enum Updates {
     let (data, response) = try await URLSession.shared.data(for: request)
     guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
     return try parse(data)
+  }
+
+  /// The version the Homebrew cask on `main` installs: it trails the release until its bump is merged.
+  public static func latestCask(repository: String) async throws -> String {
+    let url = URL(string: "https://raw.githubusercontent.com/\(repository)/main/Casks/\(caskName).rb")!
+    let (data, response) = try await URLSession.shared.data(from: url)
+    guard (response as? HTTPURLResponse)?.statusCode == 200, let version = caskVersion(String(decoding: data, as: UTF8.self))
+    else { throw URLError(.badServerResponse) }
+    return version
+  }
+
+  static func caskVersion(_ cask: String) -> String? {
+    cask.firstMatch(of: /\n\s*version "([^"]+)"/).map { String($0.1) }
   }
 
   private struct Release: Decodable {

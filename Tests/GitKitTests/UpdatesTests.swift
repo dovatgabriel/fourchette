@@ -21,4 +21,10 @@ import Testing
     #expect(release.version == "0.3.0" && release.download?.lastPathComponent == "Fourchette.dmg")
     #expect(try Updates.parse(Data(#"{"tag_name":"0.4.0","html_url":"https://x","assets":[]}"#.utf8)).download == nil)
   }
+
+  @Test func readsTheCaskVersion() throws {
+    let cask = try String(contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent().appending(path: "../../Casks/fourchette.rb").standardized, encoding: .utf8)
+    #expect(Updates.caskVersion(cask).map { $0.split(separator: ".").count } == 3)
+    #expect(Updates.caskVersion("cask \"x\" do\n  url \"y\"\nend") == nil)
+  }
 }

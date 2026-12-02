@@ -56,13 +56,23 @@ No libgit2 and no dependencies: Fourchette drives the `git` binary through stabl
 2. Drag **Fourchette** onto **Applications**.
 3. Launch it from Applications or Spotlight.
 
+Or with [Homebrew](https://brew.sh), which also installs the `fourchette` command and updates the app with `brew upgrade`:
+
+```sh
+brew tap dovatgabriel/fourchette https://github.com/dovatgabriel/fourchette
+brew trust dovatgabriel/fourchette
+brew install --cask fourchette
+```
+
+Installed this way, the app's **Update** button runs `brew upgrade` in Terminal, so Homebrew stays in step. If you already clicked **Install the fourchette Command**, remove that link first (`rm "$(which fourchette)"`): Homebrew won't overwrite it.
+
 The app is signed with a Developer ID and notarized by Apple, so it opens without any warning. Fourchette uses the `git` that ships with macOS (`/usr/bin/git`); if it isn't installed yet, macOS offers to install the Command Line Tools the first time.
 
 ## In the terminal
 
 The same app runs full screen in a terminal: history and diffs, local changes (stage by file, hunk or line, commit), branches, tags and stashes, pull/merge requests and issues, CI/CD with job logs, the AI review and accounts. It shares the Mac app's settings and accounts.
 
-1. In Fourchette, open **Settings → About** and click **Install the fourchette Command**.
+1. In Fourchette, open **Settings → About** and click **Install the fourchette Command** (already done by Homebrew).
 2. In a terminal, run `fourchette` inside a repository to open it, or in a folder of repositories to pick them and open each in a tab.
 
 Press <kbd>?</kbd> for every key. Commit messages, comments and new issues open in your `$EDITOR`, like `git commit`.
