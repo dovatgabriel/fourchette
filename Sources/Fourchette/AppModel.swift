@@ -20,6 +20,8 @@ final class AppModel {
 
   /// A newer release than this build, shown in the top bar; nil when up to date, offline, or a development build.
   private(set) var update: AppRelease?
+  /// The `brew` that installed this copy, so updates go through it and Homebrew keeps track; nil for a DMG install.
+  let brew = AppModel.homebrewExecutable()
 
   static let repository = "dovatgabriel/fourchette"
   private static let ciKey = "ciEnabled"
@@ -50,10 +52,33 @@ final class AppModel {
     guard let current = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String else { return }
     do {
       let latest = try await Updates.latest(repository: Self.repository)
-      if Updates.isNewer(latest.version, than: current) { update = latest }
+      guard Updates.isNewer(latest.version, than: current) else { return }
+      if brew != nil, try await Updates.latestCask(repository: Self.repository) != latest.version { return }
+      update = latest
     } catch {
       NSLog("update check failed: \(error.localizedDescription)")
     }
+  }
+
+  func installUpdate() {
+    guard let update else { return }
+    guard let brew else {
+      NSWorkspace.shared.open(update.download ?? update.page)
+      return
+    }
+    // shortcut: the running app isn't relaunched; quitting it from Terminal would need the Automation permission.
+    let command = "'\(brew.path)' update --quiet && '\(brew.path)' upgrade --cask \(Updates.caskName) && echo 'Quit and reopen Fourchette to use \(update.version).'"
+    do {
+      try ReviewSettings.openInTerminal(command)
+    } catch {
+      self.error = "Couldn't open Terminal to run brew upgrade: \(error.localizedDescription)"
+    }
+  }
+
+  private static func homebrewExecutable() -> URL? {
+    ["/opt/homebrew", "/usr/local"].map { URL(fileURLWithPath: $0) }
+      .first { FileManager.default.fileExists(atPath: $0.appendingPathComponent("Caskroom/\(Updates.caskName)").path) }?
+      .appendingPathComponent("bin/brew")
   }
 
   var current: Repository? { tabs.first { $0.id == selectedTab } }

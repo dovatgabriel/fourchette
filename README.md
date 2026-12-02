@@ -64,7 +64,7 @@ brew trust dovatgabriel/fourchette
 brew install --cask fourchette
 ```
 
-Installed this way, update with `brew upgrade` rather than the app's **Update** button, which opens the DMG and leaves Homebrew on the old version. If you already clicked **Install the fourchette Command**, remove that link first (`rm "$(which fourchette)"`): Homebrew won't overwrite it.
+Installed this way, the app's **Update** button runs `brew upgrade` in Terminal, so Homebrew stays in step. If you already clicked **Install the fourchette Command**, remove that link first (`rm "$(which fourchette)"`): Homebrew won't overwrite it.
 
 The app is signed with a Developer ID and notarized by Apple, so it opens without any warning. Fourchette uses the `git` that ships with macOS (`/usr/bin/git`); if it isn't installed yet, macOS offers to install the Command Line Tools the first time.
 

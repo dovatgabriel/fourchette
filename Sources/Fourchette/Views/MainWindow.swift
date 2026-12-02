@@ -59,14 +59,17 @@ private struct TopBar: View {
             }
             Spacer(minLength: 0)
             if let update = model.update {
-                Button { NSWorkspace.shared.open(update.download ?? update.page) } label: {
+                Button { model.installUpdate() } label: {
                     Label("Update \(update.version)", systemImage: "arrow.down.circle.fill")
                         .font(theme.small).foregroundStyle(theme.accent)
                         .padding(.horizontal, theme.s2).frame(height: 24)
                         .background(theme.accentTint, in: Capsule())
                 }
                 .buttonStyle(.plain)
-                .help("Fourchette \(update.version) is out: download the DMG, then drag the app into Applications")
+                .help(
+                    model.brew == nil
+                        ? "Fourchette \(update.version) is out: download the DMG, then drag the app into Applications"
+                        : "Fourchette \(update.version) is out: run brew upgrade in Terminal, then reopen the app")
             }
             if let repo = model.current {
                 BranchIndicator(status: repo.status)

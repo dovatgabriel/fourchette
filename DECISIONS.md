@@ -94,6 +94,7 @@ Short log of choices that are not obvious from the code.
 - At launch the app asks GitHub's public API for the latest release and shows **Update x.y.z** in the top bar when it's newer; a click opens the DMG in the browser. Nothing installs itself: no updater framework, no background download. Development builds (no version in Info.plist) skip the check.
 - Releases are built by the Release workflow on a `v*` tag or a manual run: tests, universal build, Developer ID signature from the `release` environment's secrets (owner approval per run) in a throwaway keychain, notarization with an App Store Connect API key, staple, GitHub release. It refuses to publish without the signing secrets, since an unsigned DMG is blocked by Gatekeeper.
 - Homebrew: this repository is its own tap (`Casks/fourchette.rb`), so no second repository to own. The cask is bumped by `scripts/bump-cask.sh` through a pull request after each release, not by the workflow, which would need write access to `main` past its review rule.
+- A copy installed by Homebrew (a `Caskroom/fourchette` entry) updates through it: the **Update** button runs `brew update && brew upgrade --cask fourchette` in Terminal, and only shows once the cask on `main` names the new release, since `brew upgrade` can't install anything newer. The DMG would leave Homebrew believing the old version is installed.
 
 ## Graph
 - Lanes never move sideways. A freed lane leaves a hole that the next branch reuses. Only edges touching a node are diagonal, so there are no confusing crossings.
